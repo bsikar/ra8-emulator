@@ -156,3 +156,50 @@ test "next preserves the Session call target across multiple bounded slices" {
     try std.testing.expectEqual(@as(u32, 0), try f.session.register(.cpu0, .r0));
     try std.testing.expectEqual(@as(u64, 100), f.session.live.budget);
 }
+
+test "running loop permits threads and setInstructionBreakpoints while running (RA8EMU-1708)" {
+    var f: fixture.Fixture = .{};
+    try f.init();
+    defer f.deinit();
+    try fixture.connect(&f.adapter);
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":4,"type":"request","command":"continue","arguments":{"threadId":1}}
+    , "\"success\":true");
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try f.adapter.pump(&out.writer);
+    try std.testing.expect(f.adapter.pending != null);
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":5,"type":"request","command":"threads"}
+    , "\"name\":\"CPU0\"");
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":6,"type":"request","command":"setInstructionBreakpoints","arguments":{"breakpoints":[{"instructionReference":"0x0c"}]}}
+    , "\"verified\":true");
+}
+
+test "noDebug launch runs without stopping on entry and System/FPU scope exposes msp/s0 (RA8EMU-1707, RA8EMU-1709)" {
+    var f: fixture.Fixture = .{};
+    try f.init();
+    defer f.deinit();
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":1,"type":"request","command":"initialize"}
+    , "\"supportsConditionalBreakpoints\":true");
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":2,"type":"request","command":"attach","arguments":{"noDebug":true}}
+    , "\"event\":\"initialized\"");
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":3,"type":"request","command":"configurationDone"}
+    , "\"success\":true");
+    try std.testing.expect(f.adapter.pending != null);
+
+    // Reconnect resets per-client state cleanly while preserving target.
+    f.adapter.resetForReconnect();
+    try fixture.connect(&f.adapter);
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":4,"type":"request","command":"scopes","arguments":{"frameId":256}}
+    , "\"System / FPU Registers\"");
+    // 0x40000000 | 256 = 1073742080
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":5,"type":"request","command":"variables","arguments":{"variablesReference":1073742080}}
+    , "\"name\":\"fpscr\"");
+}

@@ -26,9 +26,9 @@ def requests(settings, case):
             response = client.request(command, arguments, success=False)
             case.require("unsupported request has an explicit error", isinstance(response.get("message"), str) and bool(response["message"]))
             case.equal("refused request preserves PC: " + command, before, pc(client))
-        bad = [{"instructionReference": hex(settings.oracle["ready"]), key: "unsupported"} for key in ("condition", "hitCondition", "logMessage")]
+        bad = [{"instructionReference": hex(settings.oracle["ready"]), key: "unsupported"} for key in ("condition", "hitCondition")]
         points = body(client.request("setInstructionBreakpoints", {"breakpoints": bad}))["breakpoints"]
-        case.equal("unsupported breakpoint options are explicitly unverified", [False] * 3, [point["verified"] for point in points])
+        case.equal("invalid breakpoint conditions are explicitly unverified", [False, False], [point["verified"] for point in points])
         points = body(client.request("setInstructionBreakpoints", {"breakpoints": [{"instructionReference": "garbage"}]}))["breakpoints"]
         case.equal("invalid address is explicitly unverified", [False], [point["verified"] for point in points])
         disconnect(case, session)
@@ -60,7 +60,7 @@ def eof_at_entry(settings, case):
 def uri_path(settings, case):
     with Session(settings, case) as session:
         result = session.client.request("initialize", {"pathFormat": "uri"}, success=False)
-        case.equal("URI paths explicitly refused", "UnsupportedPathFormat", result.get("message"))
+        case.require("URI paths explicitly refused", "UnsupportedPathFormat" in (result.get("message") or ""), result.get("message"))
         session.client.close()
         session.client = None
         session.wait_exit(0)

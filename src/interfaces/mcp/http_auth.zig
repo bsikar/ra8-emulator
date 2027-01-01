@@ -1,5 +1,6 @@
 //! Mode 3 Hosted Streamable HTTP OAuth 2.1 / JWKS / policy authentication
 //! and RFC 9728 Protected Resource Metadata (`RA8EMU-1509`).
+const http_jwks_fetch = @import("http_jwks_fetch.zig");
 const http_jwt = @import("http_jwt.zig");
 const policy = @import("policy.zig");
 const std = @import("std");
@@ -7,15 +8,11 @@ const std = @import("std");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const well_known_path: []const u8 = "/.well-known/oauth-protected-resource";
-pub const max_jwks_bytes: usize = 256 * 1024;
+pub const max_jwks_bytes: usize = http_jwks_fetch.max_jwks_bytes;
+pub const default_jwks_cooldown_sec: i64 = 30;
+pub const default_jwks_timeout_ms: u32 = http_jwks_fetch.default_fetch_timeout_ms;
 
-pub const ResourceMetadata = struct {
-    resource: []const u8,
-    authorization_servers: []const []const u8,
-    scopes_supported: []const []const u8 = &.{ "ra8:mcp:read", "ra8:mcp:analyst", "ra8:mcp:debug" },
-    bearer_methods_supported: []const []const u8 = &.{"header"},
-    jwks_uri: ?[]const u8 = null,
-};
+pub const ResourceMetadata = http_jwks_fetch.ResourceMetadata;
 
 pub const AuthConfig = struct {
     static_token: ?[]const u8 = null,
@@ -27,6 +24,8 @@ pub const AuthConfig = struct {
     public_url: ?[]const u8 = null,
     read_only: bool = false,
     default_caps: policy.Cap = policy.presets.mcp_analyst,
+    jwks_refresh_cooldown_sec: i64 = default_jwks_cooldown_sec,
+    jwks_fetch_timeout_ms: u32 = default_jwks_timeout_ms,
 
     pub fn isAuthConfigured(self: AuthConfig) bool {
         return (self.static_token != null and self.static_token.?.len > 0) or
@@ -62,6 +61,8 @@ pub const Authenticator = struct {
     config: AuthConfig,
     mutex: std.Io.Mutex = .init,
     jwks: http_jwt.JwksCache = .{},
+    last_jwks_refresh_sec: i64 = 0,
+    jwks_refresh_in_flight: bool = false,
     policy_tokens: std.ArrayList(PolicyToken) = .empty,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, config: AuthConfig) !Authenticator {
@@ -79,7 +80,9 @@ pub const Authenticator = struct {
         const now_sec = currentEpochSec(io);
         if (config.jwks_file) |path| {
             try self.loadJwksFile(io, path, now_sec);
+            self.last_jwks_refresh_sec = now_sec;
         } else if (config.jwks_url) |url| {
+            self.last_jwks_refresh_sec = now_sec;
             self.fetchJwksUrl(io, url, now_sec) catch |err| {
                 std.log.warn("mcp-http: initial JWKS fetch deferred ({s})", .{@errorName(err)});
             };
@@ -148,21 +151,17 @@ pub const Authenticator = struct {
             return .{ .unauthorized = "invalid bearer token" };
         }
         const now_sec = currentEpochSec(io);
-        const jwt_pol: http_jwt.JwtPolicy = .{
-            .issuer = self.config.issuer,
-            .audience = self.config.audience,
-        };
-
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-
-        if (self.jwks.isExpired(now_sec)) {
-            self.refreshJwksLocked(io, now_sec);
+        const jwt_pol: http_jwt.JwtPolicy = .{ .issuer = self.config.issuer, .audience = self.config.audience };
+        var snapshot = self.snapshotJwks(io);
+        if (snapshot.isExpired(now_sec) and self.refreshJwksSingleFlight(io, now_sec)) {
+            snapshot = self.snapshotJwks(io);
         }
-        var claims = http_jwt.verifyJwt(gpa, bearer, &self.jwks, jwt_pol, now_sec) catch |err| {
-            if (err == error.UnknownKid and self.config.jwks_url != null) {
-                self.refreshJwksLocked(io, now_sec);
-                var retry = http_jwt.verifyJwt(gpa, bearer, &self.jwks, jwt_pol, now_sec) catch {
+        var claims = http_jwt.verifyJwt(gpa, bearer, &snapshot, jwt_pol, now_sec) catch |err| {
+            if (err == error.UnknownKid and self.config.jwks_url != null and
+                self.refreshJwksSingleFlight(io, now_sec))
+            {
+                const updated = self.snapshotJwks(io);
+                var retry = http_jwt.verifyJwt(gpa, bearer, &updated, jwt_pol, now_sec) catch {
                     return .{ .unauthorized = "invalid or expired JWT" };
                 };
                 defer retry.deinit(gpa);
@@ -174,44 +173,61 @@ pub const Authenticator = struct {
         return try claimsToOutcome(gpa, &claims, self.config);
     }
 
-    fn refreshJwksLocked(self: *Authenticator, io: std.Io, now_sec: i64) void {
+    fn snapshotJwks(self: *Authenticator, io: std.Io) http_jwt.JwksCache {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        return self.jwks;
+    }
+
+    /// Single-flight, cooldown-gated JWKS refresh executed outside `self.mutex`.
+    fn refreshJwksSingleFlight(self: *Authenticator, io: std.Io, now_sec: i64) bool {
+        if (!self.beginJwksRefresh(io, now_sec)) return false;
+        var fresh: http_jwt.JwksCache = .{};
+        const fetched = self.fetchIntoCache(io, now_sec, &fresh);
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        self.jwks_refresh_in_flight = false;
+        if (!fetched) return false;
+        fresh.rotations = self.jwks.rotations + 1;
+        self.jwks = fresh;
+        return true;
+    }
+
+    fn beginJwksRefresh(self: *Authenticator, io: std.Io, now_sec: i64) bool {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (self.jwks_refresh_in_flight) return false;
+        const cooldown = @max(self.config.jwks_refresh_cooldown_sec, 0);
+        if (self.last_jwks_refresh_sec != 0 and now_sec - self.last_jwks_refresh_sec < cooldown) {
+            return false;
+        }
+        self.jwks_refresh_in_flight = true;
+        self.last_jwks_refresh_sec = now_sec;
+        return true;
+    }
+
+    fn fetchIntoCache(self: *Authenticator, io: std.Io, now_sec: i64, out: *http_jwt.JwksCache) bool {
         if (self.config.jwks_file) |path| {
-            self.loadJwksFile(io, path, now_sec) catch |err| {
+            http_jwks_fetch.loadFile(self.gpa, io, path, now_sec, out) catch |err| {
                 std.log.warn("mcp-http: jwks file reload failed: {s}", .{@errorName(err)});
+                return false;
             };
-            return;
+            return true;
         }
-        if (self.config.jwks_url) |url| {
-            self.fetchJwksUrl(io, url, now_sec) catch |err| {
-                std.log.warn("mcp-http: jwks url refresh failed: {s}", .{@errorName(err)});
-            };
-        }
+        const url = self.config.jwks_url orelse return false;
+        http_jwks_fetch.fetchUrl(self.gpa, io, url, now_sec, self.config.jwks_fetch_timeout_ms, out) catch |err| {
+            std.log.warn("mcp-http: jwks url refresh failed: {s}", .{@errorName(err)});
+            return false;
+        };
+        return true;
     }
 
     fn loadJwksFile(self: *Authenticator, io: std.Io, path: []const u8, now_sec: i64) !void {
-        const raw = try std.Io.Dir.cwd().readFileAlloc(io, path, self.gpa, .limited(max_jwks_bytes));
-        defer self.gpa.free(raw);
-        try self.jwks.loadJson(self.gpa, raw, now_sec);
+        return http_jwks_fetch.loadFile(self.gpa, io, path, now_sec, &self.jwks);
     }
 
     fn fetchJwksUrl(self: *Authenticator, io: std.Io, url: []const u8, now_sec: i64) !void {
-        var client: std.http.Client = .{ .allocator = self.gpa, .io = io };
-        defer client.deinit();
-        const buf = try self.gpa.alloc(u8, max_jwks_bytes + 1);
-        defer self.gpa.free(buf);
-        var body: std.Io.Writer = .fixed(buf);
-        const res = client.fetch(.{
-            .location = .{ .url = url },
-            .method = .GET,
-            .response_writer = &body,
-        }) catch |err| {
-            if (err == error.WriteFailed) return error.JwksTooLarge;
-            return err;
-        };
-        if (res.status != .ok) return error.JwksFetchFailed;
-        const written = body.buffered();
-        if (written.len > max_jwks_bytes) return error.JwksTooLarge;
-        try self.jwks.loadJson(self.gpa, written, now_sec);
+        return http_jwks_fetch.fetchUrl(self.gpa, io, url, now_sec, self.config.jwks_fetch_timeout_ms, &self.jwks);
     }
 
     fn loadPolicyFile(self: *Authenticator, io: std.Io, path: []const u8) !void {
@@ -352,47 +368,7 @@ pub fn extractBearer(header: ?[]const u8) ?[]const u8 {
     return if (tok.len > 0) tok else null;
 }
 
-pub fn writeProtectedResourceJson(meta: ResourceMetadata, writer: *std.Io.Writer) !void {
-    try writer.writeAll("{\"resource\":");
-    try writeJsonStr(writer, meta.resource);
-    try writer.writeAll(",\"authorization_servers\":");
-    try writeJsonStrArr(writer, meta.authorization_servers);
-    try writer.writeAll(",\"bearer_methods_supported\":");
-    try writeJsonStrArr(writer, meta.bearer_methods_supported);
-    if (meta.scopes_supported.len > 0) {
-        try writer.writeAll(",\"scopes_supported\":");
-        try writeJsonStrArr(writer, meta.scopes_supported);
-    }
-    if (meta.jwks_uri) |uri| {
-        try writer.writeAll(",\"jwks_uri\":");
-        try writeJsonStr(writer, uri);
-    }
-    try writer.writeByte('}');
-}
-
-fn writeJsonStrArr(writer: *std.Io.Writer, items: []const []const u8) !void {
-    try writer.writeByte('[');
-    for (items, 0..) |item, i| {
-        if (i > 0) try writer.writeByte(',');
-        try writeJsonStr(writer, item);
-    }
-    try writer.writeByte(']');
-}
-
-fn writeJsonStr(writer: *std.Io.Writer, s: []const u8) !void {
-    try writer.writeByte('"');
-    for (s) |c| {
-        switch (c) {
-            '"' => try writer.writeAll("\\\""),
-            '\\' => try writer.writeAll("\\\\"),
-            '\n' => try writer.writeAll("\\n"),
-            '\r' => try writer.writeAll("\\r"),
-            '\t' => try writer.writeAll("\\t"),
-            else => try writer.writeByte(c),
-        }
-    }
-    try writer.writeByte('"');
-}
+pub const writeProtectedResourceJson = http_jwks_fetch.writeProtectedResourceJson;
 
 pub fn currentEpochSec(io: std.Io) i64 {
     return std.Io.Clock.real.now(io).toSeconds();
@@ -494,4 +470,97 @@ test "fetchJwksUrl enforces 256 KiB cap on remote JWKS responses" {
     var auth: Authenticator = .{ .gpa = gpa, .config = .{ .jwks_url = url } };
     defer auth.deinit();
     try std.testing.expectError(error.JwksTooLarge, auth.fetchJwksUrl(io, url, 100));
+}
+
+test "RA8EMU-1618: UnknownKid JWT spam is rate-limited by JWKS refresh cooldown" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{ .reuse_address = true });
+    defer listener.deinit(io);
+    const port = listener.socket.address.getPort();
+
+    var hits = std.atomic.Value(u32).init(0);
+    var stop = std.atomic.Value(bool).init(false);
+    const Ctx = struct { srv: *std.Io.net.Server, io: std.Io, hits: *std.atomic.Value(u32), stop: *std.atomic.Value(bool) };
+    const Srv = struct {
+        fn run(c: Ctx) void {
+            while (!c.stop.load(.acquire)) {
+                const conn = c.srv.accept(c.io) catch return;
+                defer conn.close(c.io);
+                _ = c.hits.fetchAdd(1, .acq_rel);
+                var rbuf: [512]u8 = undefined;
+                var r = conn.reader(c.io, &rbuf);
+                _ = r.interface.takeDelimiterExclusive('\n') catch {};
+                var wbuf: [256]u8 = undefined;
+                var w = conn.writer(c.io, &wbuf);
+                const body = "{\"keys\":[]}";
+                w.interface.print(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
+                    .{ body.len, body },
+                ) catch return;
+                w.interface.flush() catch return;
+            }
+        }
+    };
+    const th = try std.Thread.spawn(.{}, Srv.run, .{Ctx{ .srv = &listener, .io = io, .hits = &hits, .stop = &stop }});
+    defer {
+        stop.store(true, .release);
+        if (listener.socket.address.connect(io, .{ .mode = .stream })) |s| s.close(io) else |_| {}
+        th.join();
+    }
+
+    var url_buf: [64]u8 = undefined;
+    const url = try std.fmt.bufPrint(&url_buf, "http://127.0.0.1:{d}/jwks.json", .{port});
+    var auth: Authenticator = .{
+        .gpa = gpa,
+        .config = .{
+            .jwks_url = url,
+            .issuer = "https://idp.example",
+            .audience = "ra8-mcp",
+            .jwks_refresh_cooldown_sec = 60,
+            .jwks_fetch_timeout_ms = 2_000,
+        },
+    };
+    defer auth.deinit();
+
+    // Syntactically valid header with unknown kid; 5 requests should trigger only 1 fetch.
+    const fake_jwt = "eyJhbGciOiJFZERTQSIsImtpZCI6InJhbmRvbS11bmtub3duIn0.eyJzdWIiOiJ4In0.AAAA";
+    for (0..5) |_| {
+        const res = try auth.authenticate(gpa, io, "Bearer " ++ fake_jwt);
+        try std.testing.expect(res == .unauthorized);
+    }
+    try std.testing.expectEqual(@as(u32, 1), hits.load(.acquire));
+}
+
+test "RA8EMU-1618: fetchJwksUrl times out on stalled IdP instead of blocking forever" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{ .reuse_address = true });
+    defer listener.deinit(io);
+    const port = listener.socket.address.getPort();
+
+    var done = std.atomic.Value(bool).init(false);
+    const Stalled = struct {
+        fn run(srv: *std.Io.net.Server, tio: std.Io, flag: *std.atomic.Value(bool)) void {
+            const conn = srv.accept(tio) catch return;
+            defer conn.close(tio);
+            while (!flag.load(.acquire)) {
+                std.Io.sleep(tio, .fromMilliseconds(10), .awake) catch return;
+            }
+        }
+    };
+    const th = try std.Thread.spawn(.{}, Stalled.run, .{ &listener, io, &done });
+    defer {
+        done.store(true, .release);
+        th.join();
+    }
+
+    var url_buf: [64]u8 = undefined;
+    const url = try std.fmt.bufPrint(&url_buf, "http://127.0.0.1:{d}/jwks.json", .{port});
+    var auth: Authenticator = .{
+        .gpa = gpa,
+        .config = .{ .jwks_url = url, .jwks_fetch_timeout_ms = 120 },
+    };
+    defer auth.deinit();
+    try std.testing.expectError(error.JwksFetchTimeout, auth.fetchJwksUrl(io, url, 100));
 }

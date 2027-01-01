@@ -4,6 +4,7 @@
 const std = @import("std");
 
 const board_speed = @import("ra8_session").board.speed;
+const card_setup = @import("../card/setup.zig");
 const cpu1_bringup = @import("ra8_session").cpu1.bringup;
 const debug_front = @import("../debug_front.zig");
 const file_ops = @import("ra8_session").file_ops;
@@ -33,6 +34,20 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, request: debug_front.Reques
         std.debug.print("{s}\n", .{why});
         return 2;
     }
+    var profile_text: ?[]u8 = null;
+    defer if (profile_text) |txt| allocator.free(txt);
+    if (request.board_profile) |prof_path| {
+        profile_text = std.Io.Dir.cwd().readFileAlloc(
+            io,
+            prof_path,
+            allocator,
+            .limited(1024 * 1024),
+        ) catch |err| {
+            std.debug.print("cannot read --board-profile {s}: {s}\n", .{ prof_path, @errorName(err) });
+            return 1;
+        };
+    }
+    const history_frames: u32 = if (request.history) |h| (if (std.mem.eql(u8, h, "off")) 0 else 240) else 240;
     var opened = harness.open(
         allocator,
         io,
@@ -40,6 +55,8 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, request: debug_front.Reques
             .elf_path = request.image,
             .device = request.machine.part,
             .machine = request.machine,
+            .board_profile = profile_text,
+            .history_frames = history_frames,
             .files = session_files.cwd(file_ops.Ops),
         },
     ) catch |err| {
@@ -47,6 +64,14 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, request: debug_front.Reques
         return 1;
     };
     defer opened.deinit();
+    var mounted_sd: card_setup.MountedDisk = .{};
+    defer mounted_sd.deinit();
+    if (request.sd_image) |sd_path| {
+        mounted_sd.attach(allocator, io, opened.board(), .{
+            .image = sd_path,
+            .writable = request.sd_writable,
+        }) catch return 1;
+    }
     var target: zig_script.ZigScript = .{ .image = opened.image(), .session = opened.session() };
     var asked: RunPolicy = .{};
     asked.attach(opened.board());
@@ -59,14 +84,14 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, request: debug_front.Reques
     };
     target.session.speed = speed.hook();
     var other: cpu1_bringup.Cpu1 = .{};
-    const named = request.cpu1 orelse return serve(allocator, io, &target, opened.transport(), request.mode, out);
+    const named = request.cpu1 orelse return serve(allocator, io, &target, opened.transport(), request, out);
     other.open(allocator, io, session_files.reader(file_ops.Reader), &opened, named) catch |err| {
         std.debug.print("cannot bring up the second core from {s}: {s}\n", .{ named, @errorName(err) });
         return 1;
     };
     defer other.close(allocator);
     target.other_image = other.image;
-    return serve(allocator, io, &target, opened.transport(), request.mode, out);
+    return serve(allocator, io, &target, opened.transport(), request, out);
 }
 
 /// gdb on the port, or the script or terminal.
@@ -75,11 +100,11 @@ fn serve(
     io: std.Io,
     target: *zig_script.ZigScript,
     plane: *transport_mod.Transport,
-    mode: debug_front.Mode,
+    request: debug_front.Request,
     out: anytype,
 ) !u8 {
-    if (mode == .gdb) return listen(io, target.session, plane, mode.gdb);
-    return drive(allocator, io, target, mode, out);
+    if (request.mode == .gdb) return listen(io, target.session, plane, request.mode.gdb, request.persist);
+    return drive(allocator, io, target, request.mode, out);
 }
 
 /// Play the script or talk to the terminal.
@@ -139,7 +164,13 @@ fn serveStream(
 }
 
 /// Wait for gdb on the loopback port and serve it from the Zig core.
-fn listen(io: std.Io, live: *session_api.Session, plane: *transport_mod.Transport, port: u16) !u8 {
+fn listen(
+    io: std.Io,
+    live: *session_api.Session,
+    plane: *transport_mod.Transport,
+    port: u16,
+    persist: bool,
+) !u8 {
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
     var server = address.listen(io, .{ .reuse_address = true }) catch |err| {
         std.debug.print("cannot listen on 127.0.0.1:{d}: {s}\n", .{ port, @errorName(err) });
@@ -147,11 +178,17 @@ fn listen(io: std.Io, live: *session_api.Session, plane: *transport_mod.Transpor
     };
     defer server.deinit(io);
     std.debug.print("gdb: listening on 127.0.0.1:{d}\n", .{port});
-    const stream = try server.accept(io);
-    defer stream.close(io);
-    const end = try serveStream(io, live, plane, stream);
-    std.debug.print("gdb: {s}\n", .{@tagName(end)});
-    return 0;
+    while (true) {
+        const stream = try server.accept(io);
+        defer stream.close(io);
+        const end = serveStream(io, live, plane, stream) catch |err| {
+            if (!persist) return err;
+            std.log.warn("gdb: client error: {s}", .{@errorName(err)});
+            continue;
+        };
+        std.debug.print("gdb: {s}\n", .{@tagName(end)});
+        if (!persist or end == .killed) return 0;
+    }
 }
 
 const elf = ra8_board.image.elf;

@@ -89,7 +89,7 @@ pub fn logicSnapshot(context: *handlers.Context, args: LogicSnapshotArgs) LogicO
     var writer: std.Io.Writer = .fixed(context.scratch[0..room]);
 
     if (args.format == .vcd) {
-        lab.vcd.write(&writer, rec, .{}) catch |err| {
+        const vcd_stats = writeFilteredVcd(&writer, room, rec, args) catch |err| {
             const code = if (err == error.WriteFailed) handlers.app_codes.too_long else handlers.app_codes.refused;
             return refuseLogic(code);
         };
@@ -97,8 +97,8 @@ pub fn logicSnapshot(context: *handlers.Context, args: LogicSnapshotArgs) LogicO
             .format = .vcd,
             .now_ns = rec.last_ts_ns,
             .total_events = rec.total_recorded,
-            .returned_events = @intCast(rec.transitions.items.len),
-            .truncated = 0,
+            .returned_events = vcd_stats.returned,
+            .truncated = @intFromBool(vcd_stats.truncated),
             .data = writer.buffered(),
         } };
     }
@@ -166,6 +166,114 @@ fn refuseLogic(code: u16) LogicOutcome {
 
 fn refuseAudio(code: u16) AudioOutcome {
     return .{ .err = @fromBackingInt(@intCast(code)) };
+}
+
+const VcdStats = struct { returned: u32 = 0, truncated: bool = false };
+
+fn writeFilteredVcd(
+    out: *std.Io.Writer,
+    room: usize,
+    rec: *const lab.logic.LogicRecorder,
+    args: LogicSnapshotArgs,
+) !VcdStats {
+    try out.writeAll("$version ra8-emulator virtual lab $end\n$timescale 1ns $end\n$scope module ra8_lab $end\n");
+    var id_buf: [4]u8 = undefined;
+    const channels = rec.channelSlice();
+    for (channels) |*ch| {
+        try out.print("$var wire {d} {s} {s} $end\n", .{ ch.width, formatVcdId(ch.id, &id_buf), ch.name() });
+    }
+    try out.writeAll("$upscope $end\n$enddefinitions $end\n$dumpvars\n");
+    var initial: [@typeInfo(@TypeOf(rec.channels)).array.len]u32 = @splat(0);
+    for (channels) |*ch| {
+        initial[ch.id] = ch.initial_value;
+    }
+    for (rec.transitions.items) |ev| {
+        if (ev.timestamp_ns >= args.since_ns) break;
+        if (ev.channel_id < rec.channel_count) initial[ev.channel_id] = ev.value;
+    }
+    for (channels) |*ch| {
+        try writeVcdChange(out, ch.id, ch.width, initial[ch.id]);
+    }
+    try out.writeAll("$end\n");
+    return writeVcdEvents(out, room, rec, args);
+}
+
+fn writeVcdEvents(
+    out: *std.Io.Writer,
+    room: usize,
+    rec: *const lab.logic.LogicRecorder,
+    args: LogicSnapshotArgs,
+) !VcdStats {
+    var stats: VcdStats = .{};
+    var last_ts: ?u64 = null;
+    for (rec.transitions.items) |ev| {
+        if (ev.timestamp_ns < args.since_ns) continue;
+        if (args.until_ns != 0 and ev.timestamp_ns > args.until_ns) break;
+        if (args.max_events != 0 and stats.returned >= args.max_events) {
+            stats.truncated = true;
+            break;
+        }
+        if (ev.channel_id >= rec.channel_count) continue;
+        const wrote = try appendVcdEvent(out, room, &last_ts, ev, rec.channels[ev.channel_id].width);
+        if (!wrote) {
+            stats.truncated = true;
+            break;
+        }
+        last_ts = ev.timestamp_ns;
+        stats.returned += 1;
+    }
+    return stats;
+}
+
+fn appendVcdEvent(
+    out: *std.Io.Writer,
+    room: usize,
+    last_ts: *?u64,
+    ev: anytype,
+    width: u8,
+) !bool {
+    var chunk_buf: [96]u8 = undefined;
+    var cw: std.Io.Writer = .fixed(&chunk_buf);
+    if (last_ts.* == null or last_ts.*.? != ev.timestamp_ns) try cw.print("#{d}\n", .{ev.timestamp_ns});
+    try writeVcdChange(&cw, ev.channel_id, width, ev.value);
+    const chunk = cw.buffered();
+    if (out.end + chunk.len > room) return false;
+    try out.writeAll(chunk);
+    return true;
+}
+
+fn formatVcdId(index: usize, buf: *[4]u8) []const u8 {
+    var n = index;
+    var tmp: [4]u8 = undefined;
+    var len: usize = 0;
+    while (len < tmp.len) {
+        tmp[len] = @as(u8, '!') + @as(u8, @intCast(n % 94));
+        len += 1;
+        if (n < 94) break;
+        n = (n / 94) - 1;
+    }
+    for (0..len) |i| {
+        buf[i] = tmp[len - 1 - i];
+    }
+    return buf[0..len];
+}
+
+fn writeVcdChange(out: *std.Io.Writer, channel_id: u16, width: u8, value: u32) !void {
+    var id_buf: [4]u8 = undefined;
+    const code = formatVcdId(channel_id, &id_buf);
+    if (width == 1) {
+        const bit: u8 = if ((value & 1) != 0) '1' else '0';
+        try out.print("{c}{s}\n", .{ bit, code });
+        return;
+    }
+    try out.writeByte('b');
+    var bit_pos: u8 = std.math.clamp(width, 1, 32);
+    while (bit_pos > 0) {
+        bit_pos -= 1;
+        const shift: u5 = @intCast(bit_pos);
+        try out.writeByte(if (((value >> shift) & 1) != 0) '1' else '0');
+    }
+    try out.print(" {s}\n", .{code});
 }
 
 test "lab opcodes 0x01AD and 0x01AE are registered in server routes and observer guard" {
@@ -273,3 +381,35 @@ const Harness = struct {
         return &self.audio;
     }
 };
+
+test "RA8EMU-1713: VCD export honors since_ns, until_ns, max_events and truncates cleanly instead of TooLong" {
+    const alloc = std.testing.allocator;
+    var harness: Harness = .{};
+    defer harness.recorder.deinit(alloc);
+
+    const ch = try harness.recorder.addChannel("GPIO0", .gpio, 1, 0);
+    for (0..50) |i| {
+        try harness.recorder.recordPin(alloc, @as(u64, @intCast(i + 1)) * 100, ch, (i & 1) == 0);
+    }
+
+    var scratch: [4096]u8 = undefined;
+    var ctx: handlers.Context = .{ .scratch = &scratch, .gpa = alloc, .lab = harness.hook() };
+
+    const windowed = switch (logicSnapshot(&ctx, .{ .since_ns = 500, .until_ns = 900, .max_events = 3, .format = .vcd })) {
+        .ok => |val| val,
+        .err => return error.TestUnexpectedResult,
+    };
+    try std.testing.expectEqual(@as(u32, 3), windowed.returned_events);
+    try std.testing.expectEqual(@as(u8, 1), windowed.truncated);
+    try std.testing.expect(std.mem.indexOf(u8, windowed.data, "#500\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, windowed.data, "#100\n") == null);
+
+    var tight: [220]u8 = undefined;
+    var tight_ctx: handlers.Context = .{ .scratch = &tight, .gpa = alloc, .lab = harness.hook() };
+    const bounded = switch (logicSnapshot(&tight_ctx, .{ .since_ns = 0, .until_ns = 0, .max_events = 0, .format = .vcd })) {
+        .ok => |val| val,
+        .err => return error.TestUnexpectedResult,
+    };
+    try std.testing.expectEqual(@as(u8, 1), bounded.truncated);
+    try std.testing.expect(bounded.returned_events < 50);
+}

@@ -188,6 +188,7 @@ pub fn run(
     argv: []const []const u8,
 ) !u8 {
     if (mcp_http.isMcpHttpArgv(argv)) return mcp_http.run(allocator, io, env, argv);
+    if (flag_parser.checkHelpOrWeb(io, argv)) |code| return code;
     var resolved_auth: auth_resolve.ResolvedAuth = .{};
     defer resolved_auth.deinit();
     const asked = parseAndResolveAuth(allocator, io, env, argv, &resolved_auth) orelse return 2;
@@ -229,13 +230,7 @@ pub fn run(
         .allow_webcam = asked.allow_webcam,
         .allow_host_camera = setup.context.camera_policy.allow_host_paths,
     };
-    if (asked.artifacts_root) |path| {
-        service = try artifact_service.Service.open(allocator, io, &setup, path, .{
-            .enabled = imported.allow_state,
-            .context = &imported,
-            .prepareFn = bindings.Bindings.prepare,
-        });
-    }
+    service = openServeArtifacts(allocator, io, &setup, asked.artifacts_root, &imported) catch return 1;
     serveWithDiscovery(allocator, io, env, asked, &setup, service) catch |err| {
         std.debug.print("serve: {s}\n", .{@errorName(err)});
         return 1;
@@ -246,6 +241,24 @@ pub fn run(
         return 1;
     };
     return 0;
+}
+
+fn openServeArtifacts(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    setup: *served_setup.Served,
+    root_opt: ?[]const u8,
+    imported: *bindings.Bindings,
+) !?*artifact_service.Service {
+    const path = root_opt orelse return null;
+    return artifact_service.Service.open(allocator, io, setup, path, .{
+        .enabled = imported.allow_state,
+        .context = imported,
+        .prepareFn = bindings.Bindings.prepare,
+    }) catch |err| {
+        std.debug.print("serve: cannot open artifacts root '{s}': {s}\n", .{ path, @errorName(err) });
+        return err;
+    };
 }
 
 fn activeSetup(svc: ?*artifact_service.Service, fallback: *served_setup.Served) *served_setup.Served {
@@ -651,4 +664,12 @@ test "non-loopback --listen accepts --auth-policy and rejects combining with --t
     try std.testing.expectEqual(@as(usize, 1), asked.auth_policy.?.count);
     try listen.requireAuthOpts(asked.where.listen, .{ .auth_policy = asked.auth_policy });
     try std.testing.expectEqualStrings(policy_path, asked.security.auth_policy.?);
+}
+
+test "serve --web prints guidance and exits 2, serve --help exits 0 (RA8EMU-1726, RA8EMU-1727)" {
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    const web_rc = try run(std.testing.allocator, std.testing.io, &env, &.{ "ra8", "serve", "--web" });
+    try std.testing.expectEqual(@as(u8, 2), web_rc);
+    try std.testing.expectEqual(@as(?u8, 2), flag_parser.checkHelpOrWeb(std.testing.io, &.{ "ra8", "serve", "--web" }));
 }

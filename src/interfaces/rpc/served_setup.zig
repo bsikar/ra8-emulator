@@ -1,4 +1,5 @@
 const callbacks = @import("served_callbacks.zig");
+const console_tx_mod = @import("console_tx.zig");
 const served_card = @import("served_card.zig");
 const served_startup = @import("served_startup.zig");
 const session = @import("ra8_session");
@@ -103,6 +104,7 @@ pub const Served = struct {
     worker: ?*served_worker.Worker = null,
     lab_state: ?*served_lab.State = null,
     lease_manager: lease.Manager = .{},
+    console_tx: console_tx_mod.Queue = .{},
 
     /// Open `elf_path` and fill the context. The context points into
     /// `self`, so `self` stays put until `deinit`.
@@ -293,13 +295,7 @@ pub const Served = struct {
         self.owner.session().attachCamera(.{ .context = self, .changeFn = served_camera.setDirect });
         try served_camera.attach(self);
         try served_history.attach(self, allocator, board_profile);
-        self.owner.session().attachNet(.{ .context = self, .closeFlowsFn = callbacks.closeC6 });
-        self.owner.session().attachConsole(.{ .context = self, .feedFn = callbacks.feedConsoleDirect });
-        self.context.trace_on = .{ .context = self, .onFn = callbacks.traceOn };
-        self.context.thread_names = .{ .context = self, .nameFn = callbacks.threadName };
-        self.context.host_clock = .{ .context = self, .nowFn = callbacks.hostClock };
-        self.context.profile_toggle = .{ .context = self, .setFn = callbacks.setSampleStacks };
-        self.context.lease_manager = &self.lease_manager;
+        callbacks.wireContext(self);
         try served_lab.attach(self, allocator);
     }
 

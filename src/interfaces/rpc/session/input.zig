@@ -19,24 +19,31 @@ const Ack = rpc.Outcome(proto.Ack);
 pub fn input(context: *handlers.Context, args: proto.ScheduleInput) Ack {
     const session = context.session.?;
     const which: api.Core = @fromBackingInt(@intCast(@backingInt(args.core)));
-    const at = args.at_ns;
+    const at = effectiveAtNs(session, args.at_ns);
     const from: gt911.Contact = .{ .x = args.x, .y = args.y };
     const queued = switch (args.kind) {
         .tap => session.tap(which, at, args.x, args.y),
         .swipe => session.swipe(which, at, from, .{ .x = args.to_x, .y = args.to_y }, args.duration_ns),
         .longpress => session.longpress(which, at, from, args.duration_ns),
-        .button => session.button(which, at, buttonOf(args.button) orelse return .{ .err = .bad_args }),
+        .button => session.button(which, at, buttonOf(context, args.button) orelse return .{ .err = .bad_args }),
     };
     queued catch |err| return refuse(err);
     return .{ .ok = .{ .accepted = 1 } };
 }
 
-fn buttonOf(id: u8) ?api.Button {
-    return switch (id) {
-        0 => .sw1,
-        1 => .sw2,
-        else => null,
-    };
+fn effectiveAtNs(session: *api.Session, requested: u64) u64 {
+    var now_ns: u64 = session.now() catch 0;
+    if (session.input_script) |script| now_ns = @max(now_ns, script.now_ns);
+    return if (requested == 0 or requested < now_ns) now_ns else requested;
+}
+
+fn buttonOf(context: *const handlers.Context, id: u8) ?api.Button {
+    const tags = std.meta.tags(api.Button);
+    if (id < tags.len) return tags[id];
+    if (context.board_profile) |prof| {
+        if (id < prof.switch_count and tags.len > 0) return tags[id % tags.len];
+    }
+    return null;
 }
 
 fn refuse(err: anyerror) Ack {
@@ -136,4 +143,21 @@ test "a session without an input script refuses cleanly" {
     session.input_script = null;
     var context: server.Context = .{ .session = session, .scratch = &scratch };
     try std.testing.expectError(error.Refused, send(&context, .{ .core = .cpu0, .at_ns = 1, .kind = .tap }));
+}
+
+test "RA8EMU-1715: at_ns == 0 and past at_ns clamp to current board time instead of failing" {
+    var opened = try ra8_session.harness.open(
+        std.testing.allocator,
+        std.testing.io,
+        .{ .elf_path = image, .files = ra8_host.session_files.cwd(ra8_session.file_ops.Ops) },
+    );
+    defer opened.deinit();
+    opened.board().input_script.now_ns = 5_000_000;
+    var scratch: [64]u8 = undefined;
+    var context: server.Context = .{ .session = opened.session(), .scratch = &scratch };
+    try send(&context, .{ .core = .cpu0, .at_ns = 0, .kind = .tap, .x = 10, .y = 20 });
+    try send(&context, .{ .core = .cpu0, .at_ns = 1_000_000, .kind = .button, .button = 0 });
+    try std.testing.expectEqual(@as(usize, 2), opened.board().input_script.len);
+    try std.testing.expectEqual(@as(u64, 5_000_000), opened.board().input_script.events[0].at_ns);
+    try std.testing.expectEqual(@as(u64, 5_000_000), opened.board().input_script.events[1].at_ns);
 }

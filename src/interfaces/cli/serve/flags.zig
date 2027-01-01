@@ -2,6 +2,7 @@
 const std = @import("std");
 
 const card_setup = @import("../card/setup.zig");
+const cli_diag = @import("../cli_diag.zig");
 const custodian_flags = @import("../custodian_flags.zig");
 const listen = @import("listen.zig");
 const machine_mod = @import("ra8_chip").core.machine;
@@ -18,14 +19,48 @@ pub const SecurityOpts = struct {
 };
 
 pub const usage =
-    "usage: ra8_emulator serve [--discover] [--profile-folded] [--read-only] [--cpu1 CPU1.elf] --stdio " ++
-    "[firmware.elf]\n" ++
-    "       ra8_emulator serve [--discover] [--profile-folded] [--read-only] [--cpu1 CPU1.elf] " ++
-    "[--allow-state-files] [--auth-token-file FILE] [--allow-host FQDN] " ++
-    "--listen unix:PATH|tcp:[HOST]:PORT [firmware.elf]\n" ++
-    "       --read-only initializes the session in read-only observer posture (stdio and listen)\n" ++
-    "       --auth-token-file FILE reads an owner-only (0600) bearer token; RA8_AUTH_TOKEN env is also supported\n" ++
-    "       --allow-host FQDN permits proxied HTTP Host/Origin values (repeatable)\n";
+    "usage: ra8_emulator serve [options] --stdio [firmware.elf]\n" ++
+    "       ra8_emulator serve [options] --listen unix:PATH|tcp:[HOST]:PORT [firmware.elf]\n" ++
+    "       ra8_emulator serve --mcp-http [mcp-http options] [firmware.elf]\n" ++
+    "  --part/--device NAME    target machine (default ra8d2)\n" ++
+    "  --cpu1 CPU1.elf         load a companion CPU1 image\n" ++
+    "  --read-only             start in read-only observer posture (stdio and listen)\n" ++
+    "  --token/--auth-token T  require bearer token T (or RA8_AUTH_TOKEN env)\n" ++
+    "  --auth-token-file FILE  read an owner-only (0600) bearer token from FILE\n" ++
+    "  --auth-policy FILE      multi-principal JSON auth policy file\n" ++
+    "  --allow-host FQDN       permit proxied HTTP Host/Origin values (repeatable)\n" ++
+    "  --allow-state-files     allow snapshot/restore & host camera paths on non-loopback\n" ++
+    "  --audit-log FILE        write audit log to FILE (--audit-strict fails closed)\n" ++
+    "  --artifacts-root DIR    enable artifact bundle spooling in DIR\n" ++
+    "  --targets FILE          load remote/local target bindings from FILE\n" ++
+    "  --discover              advertise session for `ctl sessions` discovery\n" ++
+    "  --profile-folded        sample stacks for folded profile export\n" ++
+    "  --sd-dir DIR / --app F  populate SDHI FAT32 image from DIR / .fwapp files\n" ++
+    "  --history DIR|off       persistent or RAM-only history (--kept, --reopen ID,\n" ++
+    "                          --checkpoint-every N, --history-budget B, --ram-budget B)\n" ++
+    "  --frame-hz N            capture frame cadence in Hz\n" ++
+    "  --usbip PORT            export the FS USB device over USB/IP on PORT\n" ++
+    "  --camera-source SPEC    CEU camera source (--allow-webcam enables live devices)\n" ++
+    "  -h, --help              show this help text on stdout and exit 0\n";
+
+pub fn checkHelpOrWeb(io: std.Io, argv: []const []const u8) ?u8 {
+    if (argv.len >= 3 and cli_diag.hasHelpFlag(argv[2..])) {
+        cli_diag.writeStdout(io, usage);
+        return 0;
+    }
+    if (argv.len < 3) return null;
+    for (argv[2..]) |arg| {
+        if (std.mem.eql(u8, arg, "--web")) {
+            std.debug.print(
+                "serve: --web is a separate mode; run 'ra8_emulator --web [options] [CPU0.elf]' " ++
+                    "for the browser workbench, or 'ra8_emulator serve --listen ...' for RPC\n",
+                .{},
+            );
+            return 2;
+        }
+    }
+    return null;
+}
 
 pub const ParsedFlags = struct {
     where: ?Where = null,

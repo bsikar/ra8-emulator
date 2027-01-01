@@ -38,3 +38,32 @@ test "serve without --stdio prints its usage and exits 2" {
     try std.testing.expectEqualStrings(cli_app.serve.main.usage, result.stderr);
     try std.testing.expectEqualStrings("", result.stdout);
 }
+
+test "CLI --help/-h/--version/-V and subcommand --help write to stdout and exit 0 (RA8EMU-1722, RA8EMU-1726, RA8EMU-1727)" {
+    const cases = [_]struct { argv: []const []const u8, expect: []const u8 }{
+        .{ .argv = &.{ test_paths.emulator, "--help" }, .expect = "usage: ra8_emulator" },
+        .{ .argv = &.{ test_paths.emulator, "-h" }, .expect = "usage: ra8_emulator" },
+        .{ .argv = &.{ test_paths.emulator, "--version" }, .expect = "ra8_emulator 0.1.0" },
+        .{ .argv = &.{ test_paths.emulator, "-V" }, .expect = "ra8_emulator 0.1.0" },
+        .{ .argv = &.{ test_paths.emulator, "serve", "--help" }, .expect = "usage: ra8_emulator serve" },
+        .{ .argv = &.{ test_paths.emulator, "dap", "--help" }, .expect = "usage: ra8_emulator dap" },
+        .{ .argv = &.{ test_paths.emulator, "--web", "--help" }, .expect = "Usage: ra8_emulator --web" },
+        .{ .argv = &.{ test_paths.emulator, "history", "--help" }, .expect = "usage: ra8_emulator history" },
+    };
+    for (cases) |c| {
+        const res = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = c.argv });
+        defer std.testing.allocator.free(res.stdout);
+        defer std.testing.allocator.free(res.stderr);
+        try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, res.term);
+        try std.testing.expect(std.mem.indexOf(u8, res.stdout, c.expect) != null);
+        try std.testing.expectEqualStrings("", res.stderr);
+    }
+
+    const web_res = try std.process.run(std.testing.allocator, std.testing.io, .{
+        .argv = &.{ test_paths.emulator, "serve", "--web" },
+    });
+    defer std.testing.allocator.free(web_res.stdout);
+    defer std.testing.allocator.free(web_res.stderr);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 2 }, web_res.term);
+    try std.testing.expect(std.mem.indexOf(u8, web_res.stderr, "separate mode") != null);
+}

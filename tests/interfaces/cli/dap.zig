@@ -26,7 +26,7 @@ test "DAP command line takes --part only after the subcommand and only with a va
     const machines = &ra8.chip.core.machine.catalog.all;
     const plain = cli.dap.parseArgs(&.{ "emu", "dap", "4711" }, machines).?;
     try std.testing.expectEqual(@as(u16, 4711), plain.port);
-    try std.testing.expectEqual(&ra8.chip.core.machine.catalog.ra8p1, plain.machine);
+    try std.testing.expectEqual(&ra8.chip.core.machine.catalog.ra8d2, plain.machine);
     try std.testing.expectEqual(@as(?[]const u8, null), plain.image);
     const picked = cli.dap.parseArgs(&.{ "emu", "dap", "--part", "ra8d2", "4711", "fw.elf" }, machines).?;
     try std.testing.expectEqual(&ra8.chip.core.machine.catalog.ra8d2, picked.machine);

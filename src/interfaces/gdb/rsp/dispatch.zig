@@ -86,6 +86,7 @@ pub const Dispatch = struct {
         if (self.zig) |live| return answerZig(live, request, out);
         if (std.mem.startsWith(u8, request, xfer)) return self.readFeatures(request[xfer.len..], out);
         if (std.mem.eql(u8, request, "qAttached")) return copy(out, "1");
+        if (std.mem.startsWith(u8, request, "vFlash")) return self.answerFlash(request, out);
         if (needsCore(request[0]) and self.view == null) return out[0..0];
         return self.answerPacket(request, out);
     }
@@ -227,6 +228,48 @@ pub const Dispatch = struct {
             done += take;
         }
         if (self.machine) |machine| units.forward(self.target(), machine, spec.address, spec.length);
+        return copy(out, "OK");
+    }
+
+    /// `vFlashErase:addr,len`, `vFlashWrite:addr:data`, `vFlashDone` (`load` support, RA8EMU-1711).
+    fn answerFlash(self: Dispatch, request: []const u8, out: []u8) Error![]const u8 {
+        if (self.view == null) return copy(out, request_error);
+        if (std.mem.eql(u8, request, "vFlashDone")) return copy(out, "OK");
+        if (std.mem.startsWith(u8, request, "vFlashErase:")) {
+            return self.flashErase(request["vFlashErase:".len..], out);
+        }
+        if (std.mem.startsWith(u8, request, "vFlashWrite:")) {
+            return self.flashWrite(request["vFlashWrite:".len..], out);
+        }
+        return out[0..0];
+    }
+
+    fn flashErase(self: Dispatch, spec: []const u8, out: []u8) Error![]const u8 {
+        const comma = std.mem.indexOfScalar(u8, spec, ',') orelse return copy(out, request_error);
+        const addr = std.fmt.parseInt(u32, spec[0..comma], 16) catch return copy(out, request_error);
+        const len = std.fmt.parseInt(usize, spec[comma + 1 ..], 16) catch return copy(out, request_error);
+        const erased: [64]u8 = @splat(0xFF);
+        var done: usize = 0;
+        while (done < len) {
+            const take = @min(erased.len, len - done);
+            self.writeChunk(addr +% @as(u32, @intCast(done)), erased[0..take]) catch return copy(out, memory_error);
+            done += take;
+        }
+        return copy(out, "OK");
+    }
+
+    fn flashWrite(self: Dispatch, spec: []const u8, out: []u8) Error![]const u8 {
+        const colon = std.mem.indexOfScalar(u8, spec, ':') orelse return copy(out, request_error);
+        const addr = std.fmt.parseInt(u32, spec[0..colon], 16) catch return copy(out, request_error);
+        const data = spec[colon + 1 ..];
+        var done: usize = 0;
+        while (done < data.len) {
+            const take = @min(@as(usize, 64), data.len - done);
+            const where = addr +% @as(u32, @intCast(done));
+            self.writeChunk(where, data[done..][0..take]) catch return copy(out, memory_error);
+            done += take;
+        }
+        if (self.machine) |machine| units.forward(self.target(), machine, addr, data.len);
         return copy(out, "OK");
     }
 
@@ -437,4 +480,19 @@ test "dispatch rejects overflowing memory read length without panicking" {
     var out: [64]u8 = undefined;
     const huge = if (@sizeOf(usize) == 8) "m22000000,8000000000000000" else "m22000000,80000000";
     try std.testing.expectError(error.NoSpace, stub.answer(huge, &out));
+}
+
+test "vFlashErase, vFlashWrite, and vFlashDone write target memory (RA8EMU-1711)" {
+    var rig: test_ram.Rig = .{};
+    try open(&rig);
+    const stub = Dispatch{ .view = rig.view() };
+    var out: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("OK", try stub.answer("vFlashErase:22000000,4", &out));
+    var buf: [4]u8 = undefined;
+    try rig.view().read(test_base, &buf);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0xFF, 0xFF, 0xFF, 0xFF }, &buf);
+    try std.testing.expectEqualStrings("OK", try stub.answer("vFlashWrite:22000000:\x11\x22\x33\x44", &out));
+    try rig.view().read(test_base, &buf);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x11, 0x22, 0x33, 0x44 }, &buf);
+    try std.testing.expectEqualStrings("OK", try stub.answer("vFlashDone", &out));
 }

@@ -1,4 +1,5 @@
 //! Session RPC callback adapters for clocks, inspection, and host input.
+const chip_gpio = @import("ra8_chip").periph.gpio;
 const harness = @import("ra8_session").harness;
 const periph_list = @import("ra8_session").periph_list;
 const region_map = @import("ra8_session").region.map;
@@ -45,7 +46,23 @@ pub fn closeC6(context: *anyopaque) void {
 }
 pub fn feedConsoleDirect(context: *anyopaque, bytes: []const u8) anyerror!void {
     const self: *Served = @ptrCast(@alignCast(context));
-    self.owner.board().serial.feedConsole(bytes);
+    try self.console_tx.enqueue(bytes);
+    _ = self.console_tx.pumpInto(&self.owner.board().serial);
+}
+pub fn pumpConsoleTx(context: *anyopaque) void {
+    const self: *Served = @ptrCast(@alignCast(context));
+    _ = self.console_tx.pumpInto(&self.owner.board().serial);
+}
+pub fn ledCount() u8 {
+    return @intCast(chip_gpio.led_count);
+}
+pub fn ledLevelsMask(context: *anyopaque) u32 {
+    const self: *Served = @ptrCast(@alignCast(context));
+    var mask: u32 = 0;
+    for (0..chip_gpio.led_count) |i| {
+        if (self.owner.board().pins.ledLevel(i) != 0) mask |= @as(u32, 1) << @intCast(i);
+    }
+    return mask;
 }
 pub fn listParts(context: *anyopaque, out: []u8) anyerror![]const u8 {
     const plugs: *session_plug.Plugs = @ptrCast(@alignCast(context));
@@ -124,4 +141,16 @@ pub fn setSampleStacks(context: *anyopaque, enabled: bool, every: u32) anyerror!
     self.gpa.destroy(stacks);
     self.stacks = null;
     self.context.folding = null;
+}
+
+pub fn wireContext(self: *Served) void {
+    self.owner.session().attachNet(.{ .context = self, .closeFlowsFn = closeC6 });
+    self.owner.session().attachConsole(.{ .context = self, .feedFn = feedConsoleDirect });
+    self.context.trace_on = .{ .context = self, .onFn = traceOn };
+    self.context.thread_names = .{ .context = self, .nameFn = threadName };
+    self.context.host_clock = .{ .context = self, .nowFn = hostClock };
+    self.context.profile_toggle = .{ .context = self, .setFn = setSampleStacks };
+    self.context.lease_manager = &self.lease_manager;
+    self.context.ext.console_tx_pump = .{ .context = self, .pumpFn = pumpConsoleTx };
+    self.context.led_levels = .{ .context = self, .maskFn = ledLevelsMask, .count = ledCount() };
 }

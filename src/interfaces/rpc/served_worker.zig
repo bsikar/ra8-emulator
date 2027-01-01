@@ -32,6 +32,7 @@ pub const Worker = struct {
     latched_finished: ?transport_mod.Finished = null,
     latched_error: ?anyerror = null,
     slices_pumped: u64 = 0,
+    slice_hook: ?struct { context: *anyopaque, tickFn: *const fn (*anyopaque) void } = null,
     thread: ?std.Thread = null,
 
     pub fn open(
@@ -131,7 +132,9 @@ pub const Worker = struct {
             self.worker_busy = true;
             self.mutex.unlock(self.io);
             const now = self.wall.nowFn(self.wall.context);
+            if (self.slice_hook) |h| h.tickFn(h.context);
             const outcome = self.plane.pump(self.wall, now + worker_slice_ns);
+            if (self.slice_hook) |h| h.tickFn(h.context);
             self.mutex.lockUncancelable(self.io);
             self.worker_busy = false;
             self.recordOutcome(outcome);
@@ -163,6 +166,7 @@ pub fn attach(served: *served_setup.Served) !void {
         plane,
         wall,
     );
+    worker.slice_hook = .{ .context = served, .tickFn = onWorkerSlice };
     served.worker = worker;
     served.context.worker = worker;
     served.context.transport_async = true;
@@ -313,6 +317,12 @@ fn findLoopPc(s: *setup.Served) !u32 {
         }
     }
     return error.NoLoopFound;
+}
+
+fn onWorkerSlice(ctx: *anyopaque) void {
+    const served: *served_setup.Served = @ptrCast(@alignCast(ctx));
+    _ = served.console_tx.pumpInto(&served.owner.board().serial);
+    if (served.context.session) |sess| served.context.ext.drain(sess);
 }
 
 test "worker pumps continuous forward play without Host.poll and brackets pauses cleanly" {

@@ -13,13 +13,13 @@ const listen = @import("serve/listen.zig");
 const loop = @import("serve/loop.zig");
 const probe_dispatch = @import("probe_dispatch.zig");
 const probe_stage = @import("probe_stage.zig");
+const probe_tcp = @import("probe_tcp.zig");
 const target_bindings = @import("serve/targets.zig");
 
 const auth = host.probe_host.auth;
 const lease_token = host.probe_host.lease_token;
 const matrix = host.probe_host.matrix;
 const model = host.targets;
-const sock_ready = host.sock.ready;
 const target_lease = host.target_lease;
 const win32 = host.win32;
 const wire = host.probe_host.wire;
@@ -270,11 +270,7 @@ fn serveTcp(
     lease: LeaseConfig,
     registry: *model.Registry,
 ) !void {
-    var addr = address;
-    var server = try addr.listen(io, .{ .reuse_address = true });
-    defer server.deinit(io);
     catchStops();
-    std.debug.print("probe-agent: listening on tcp:{f}\n", .{server.socket.address});
     var state: State = .{
         .io = io,
         .host_id = host_id,
@@ -283,73 +279,10 @@ fn serveTcp(
         .default_lease_token = lease.default_token,
     };
     defer state.closeAll();
-    while (!loop.stopping.load(.acquire)) {
-        if ((try sock_ready.wait(io, server.socket.handle, 10)).any()) {
-            acceptOne(io, &server, host_id, key, &state);
-        }
-        stepPeers(allocator, &state);
-    }
+    try probe_tcp.serve(allocator, io, host_id, address, key, &state);
 }
 
-fn acceptOne(io: std.Io, server: *std.Io.net.Server, host_id: []const u8, key: auth.Key, state: *State) void {
-    var client = server.accept(io) catch return;
-    for (&state.peers) |*slot| if (slot.* == null) {
-        var tx: [1024]u8 = undefined;
-        var writer = client.writer(io, &tx);
-        const session = auth.authenticateAgentFrom(
-            io,
-            .{ .socket = .{ .handle = client.socket.handle } },
-            &writer.interface,
-            host_id,
-            key,
-        ) catch {
-            client.close(io);
-            return;
-        };
-        slot.* = .{ .stream = client, .session = session };
-        return;
-    };
-    client.close(io);
-}
-
-fn stepPeers(allocator: std.mem.Allocator, state: *State) void {
-    for (&state.peers) |*slot| if (slot.*) |*peer| {
-        const ready = sock_ready.wait(state.io, peer.stream.socket.handle, 1) catch {
-            dropPeer(state, slot);
-            continue;
-        };
-        if (!ready.any()) continue;
-        handleOne(allocator, state, peer) catch dropPeer(state, slot);
-    };
-}
-
-fn dropPeer(state: *State, slot: *?Peer) void {
-    if (slot.*) |*peer| {
-        peer.stage.drop();
-        state.registry.release(&peer.owner);
-        peer.stream.close(state.io);
-        slot.* = null;
-    }
-}
-
-fn handleOne(allocator: std.mem.Allocator, state: *State, peer: *Peer) !void {
-    var tx: [4096]u8 = undefined;
-    var scratch: [wire.max_line]u8 = undefined;
-    var writer = peer.stream.writer(state.io, &tx);
-    const parsed = try wire.receiveSocket(
-        wire.Request,
-        allocator,
-        state.io,
-        peer.stream.socket.handle,
-        &peer.session,
-        &scratch,
-        10_000,
-    );
-    defer parsed.deinit();
-    try answerPeer(state, peer, parsed.value, &writer.interface);
-}
-
-fn answerPeer(state: *State, peer: *Peer, req: wire.Request, writer: *std.Io.Writer) !void {
+pub fn answerPeer(state: *State, peer: *Peer, req: wire.Request, writer: *std.Io.Writer) !void {
     if (req.op == .perform) {
         try wire.send(writer, &peer.session, wire.Reply{ .ok = true, .chunk = true, .stream = @tagName(req.action) });
     } else if (req.op == .flash_commit) {
@@ -531,7 +464,7 @@ test "probe-agent dispatch enforces external lease tokens and fencing when lease
         .host_id = "bench-a",
         .probe_id = "probe-a",
         .board_id = "ek-ra8d2",
-        .probe_serial = "001086567198",
+        .probe_serial = "000000000001",
         .transport = "jlink-usb",
         .connection = .connected,
         .identity_verified = true,
@@ -561,7 +494,7 @@ test "probe-agent dispatch enforces external lease tokens and fencing when lease
     var tok2_buf: [256]u8 = undefined;
     const tok2 = try lease_token.format(key, .{
         .board_id = "ek-ra8d2",
-        .serial = "001086567198",
+        .serial = "000000000001",
         .generation = 2,
         .expires_unix = 1500,
     }, &tok2_buf);
@@ -596,7 +529,7 @@ test "probe-agent dispatch enforces external lease tokens and fencing when lease
     var tok1_buf: [256]u8 = undefined;
     const tok1 = try lease_token.format(key, .{
         .board_id = "ek-ra8d2",
-        .serial = "001086567198",
+        .serial = "000000000001",
         .generation = 1,
         .expires_unix = 1500,
     }, &tok1_buf);

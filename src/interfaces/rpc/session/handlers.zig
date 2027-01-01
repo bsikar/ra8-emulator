@@ -97,6 +97,13 @@ pub const ThreadNames = struct {
 /// The dirty rectangle an lcd_dirty feed holds between sends.
 pub const LcdDue = struct { rect: api.Event.Rect, virtual_ns: u64 };
 
+/// Reads current board LED states as a bitmask (bit `i` = LED `i` level, RA8EMU-1715).
+pub const LedLevels = struct {
+    context: *anyopaque,
+    maskFn: *const fn (*anyopaque) u32,
+    count: u8,
+};
+
 /// The host clock for the lcd_dirty rate.
 pub const HostClock = struct {
     context: *anyopaque,
@@ -143,6 +150,8 @@ pub const Context = struct {
     metrics_state: metrics.State = .{},
     /// The event-stream queue read for the session topic.
     session_feed: ?usize = null,
+    led_levels: ?LedLevels = null,
+    pending_led_sync: [2]bool = .{ false, false },
     /// The event-stream queue read for the trace topic.
     trace_feed: ?usize = null,
     chunks: load_chunks.Assembler = .{}, // in-flight chunked load

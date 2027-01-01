@@ -107,5 +107,6 @@ test "one address more than a run can count is refused with the limit named" {
     try std.testing.expectEqual(Term{ .exited = 2 }, result.term);
     try std.testing.expectEqualStrings("", result.stdout);
     const said = std.fmt.comptimePrint("--count-pc: a run can count at most {d} addresses\n", .{pc_hits.limits.places});
-    try std.testing.expectEqualStrings(said ++ cli_app.cli.usage, result.stderr);
+    try std.testing.expect(std.mem.startsWith(u8, result.stderr, said));
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "ra8_emulator --help") != null);
 }

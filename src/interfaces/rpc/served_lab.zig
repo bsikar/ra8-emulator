@@ -7,6 +7,7 @@ const coverage_handlers = @import("session/coverage_handlers.zig");
 const cpu_coverage = @import("ra8_chip").core.cpu.coverage;
 const cpu_mod = @import("ra8_chip").core.cpu.cpu;
 const dac = @import("ra8_chip").periph.dac;
+const ext_console = @import("session/ext_console.zig");
 const gpio = @import("ra8_chip").periph.gpio;
 const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
 const harness = @import("ra8_session").harness;
@@ -146,6 +147,7 @@ const CoreCoverage = struct {
 pub const State = struct {
     gpa: std.mem.Allocator,
     owner: *harness.Harness,
+    console_ring: ?*ext_console.ConsoleRing = null,
     logic: lab.logic.LogicRecorder = .{},
     audio: lab.audio_ring.AudioRing = lab.audio_ring.AudioRing.init(48_000, 2),
     ssie_taps: [ssie.channel_count]lab.audio_ring.SsieTapAdapter = undefined,
@@ -244,6 +246,7 @@ pub const State = struct {
     fn onUart(ctx: *anyopaque, channel: usize, byte: u8) void {
         const self: *State = @ptrCast(@alignCast(ctx));
         if (self.prev_uart_tap) |prev| prev.sent(prev.ctx, channel, byte);
+        if (self.console_ring) |ring| ring.push(@truncate(channel), byte);
         if (channel >= self.uart_ch.len) return;
         const ch = self.ensureUartChannel(channel) orelse return;
         const ts = self.owner.board().time.base.now();
@@ -302,7 +305,14 @@ pub const State = struct {
 
 pub fn attach(self: *served_mod.Served, allocator: std.mem.Allocator) !void {
     const state = try allocator.create(State);
-    state.* = .{ .gpa = allocator, .owner = &self.owner };
+    state.* = .{ .gpa = allocator, .owner = &self.owner, .console_ring = self.context.ext.console_ring };
+    if (state.console_ring != null) {
+        self.context.ext.direct_uart_tap = true;
+        if (self.context.ext.console_feed) |id| {
+            self.owner.session().unsubscribe(id);
+            self.context.ext.console_feed = null;
+        }
+    }
     self.lab_state = state;
     state.attachBoardTaps();
     const mem0 = self.owner.board().cpu0;

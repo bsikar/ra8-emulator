@@ -5,6 +5,7 @@ const args_api = @import("frames/args.zig");
 const audio_out = @import("audio_out.zig");
 pub const card = @import("card/card.zig");
 const chip = @import("ra8_chip");
+const cli_diag = @import("cli_diag.zig");
 const components = @import("ra8_components");
 pub const console_output = @import("console_output.zig");
 const coverage_cli = @import("coverage/root.zig");
@@ -45,11 +46,9 @@ const instructions_per_ms: usize = 1_000_000;
 
 pub const Options = struct {
     path: []const u8,
-    /// The budget `--instructions` asked for, or null to take whichever
-    /// default fits the run. Resolved by `budget`, never read raw.
+    /// Instruction budget asked via `--instructions`.
     instructions: ?usize = null,
-    /// Which part the run models. Both share a register map; the RA8P1 also
-    /// carries the Ethos-U55, so this decides whether that window answers.
+    /// Target MCU part (`--part`).
     part: part.Part = .ra8d2,
     part_set: bool = false,
     machine: ?*const chip.core.machine.Machine = null,
@@ -82,9 +81,7 @@ pub const Options = struct {
     frames: args_api.Options = .{},
     audio: audio_out.Options = .{}, // `--audio-out`, `--audio-rate`
     rtc_start: ?rtc_start.Start = null,
-    /// The panel's frame clock, `--panel-vsync off|phase_ns,period_ns`
-    /// (RA8EMU R9): root config, applied identically to a plain run, a
-    /// session and a restored session. Null is off, the default.
+    /// Panel frame clock (`--panel-vsync`).
     panel_vsync: ?glcdc_vsync.Config = null,
     speed: ?u64 = null, // `--speed`/`--realtime`: thousandths of 1x; null runs flat out
     run_for: bool = false, // `--run-for`: a watchdog reset ends the run
@@ -224,14 +221,10 @@ pub const Options = struct {
     }
 };
 
-/// The instruction ceiling a deadline of `milliseconds` gets: one period
-/// over, so the boot before SysTick arms never ends a 1 GHz run a period
-/// short. It saturates rather than wraps into a short budget.
 fn ceilingFor(milliseconds: u64) usize {
     if (milliseconds == 0) return 0;
-    const window = milliseconds *| @as(u64, instructions_per_ms);
-    const wanted = window +| @as(u64, budget);
-    return std.math.cast(usize, wanted) orelse std.math.maxInt(usize);
+    return std.math.cast(usize, milliseconds *| @as(u64, instructions_per_ms) +| @as(u64, budget)) orelse
+        std.math.maxInt(usize);
 }
 
 pub const parseWithCatalog = machine_args.parseWithCatalog;
@@ -240,30 +233,81 @@ pub fn parse(argv: []const []const u8) !Options {
     return machine_args.parseWithCatalog(argv, &chip.core.machine.catalog.all);
 }
 
-/// Every flag of `argv`, with any machine name left unresolved.
-pub fn parseFlags(argv: []const []const u8) !Options {
-    return if (argv.len >= 2 and std.mem.eql(u8, argv[1], "ctl")) parseCtl(argv) else parseRun(argv);
+/// Parse `argv` and record the offending flag/value in `diag` when parsing fails.
+pub fn parseDiag(argv: []const []const u8, diag: *cli_diag.Diag) !Options {
+    var options = try (if (argv.len >= 2 and std.mem.eql(u8, argv[1], "ctl")) parseCtl(argv) else parseRun(argv, diag));
+    machine_args.resolve(&options, &chip.core.machine.catalog.all) catch |err| {
+        if (err == error.UnknownPart) diag.* = .{ .flag = "--part", .value = options.part_name };
+        return err;
+    };
+    return options;
 }
 
-fn parseRun(argv: []const []const u8) !Options {
+/// Every flag of `argv`, with any machine name left unresolved.
+pub fn parseFlags(argv: []const []const u8) !Options {
+    return if (argv.len >= 2 and std.mem.eql(u8, argv[1], "ctl")) parseCtl(argv) else parseRun(argv, null);
+}
+
+fn parseRun(argv: []const []const u8, diag: ?*cli_diag.Diag) !Options {
     if (argv.len < 2) return error.MissingImage;
-    var options = Options{ .path = argv[1] };
-    var index: usize = 2;
+    var options = Options{ .path = "" };
+    var path: ?[]const u8 = null;
+    var after_dd = false;
+    var index: usize = 1;
     while (index < argv.len) : (index += 1) {
-        if (try world_flags.parse(&options, argv, &index)) continue;
-        if (try parseDebug(&options, argv, &index)) continue;
-        if (try run_flags.parseLimits(&options, argv, &index)) continue;
-        if (try run_flags.parseStops(&options, argv, &index)) continue;
-        if (try run_flags.parseDumps(&options, argv, &index)) continue;
+        try stepRunArg(&options, &path, &after_dd, argv, &index, diag);
+    }
+    options.path = path orelse return error.MissingImage;
+    return options;
+}
+
+fn stepRunArg(
+    options: *Options,
+    path: *?[]const u8,
+    after_dd: *bool,
+    argv: []const []const u8,
+    index: *usize,
+    diag: ?*cli_diag.Diag,
+) !void {
+    const arg = argv[index.*];
+    if (!after_dd.* and std.mem.eql(u8, arg, "--")) {
+        after_dd.* = true;
+        return;
+    }
+    if (!after_dd.* and arg.len > 0 and arg[0] == '-') {
+        const start = index.*;
+        const matched = parseRunFlag(options, argv, index) catch |err| {
+            cli_diag.recordArg(diag, argv, start, index.*);
+            return err;
+        };
+        if (matched) return;
+        cli_diag.recordFlag(diag, arg);
         return error.UnknownFlag;
     }
-    return options;
+    if (path.* == null) {
+        path.* = arg;
+        return;
+    }
+    cli_diag.recordFlag(diag, arg);
+    return error.UnknownFlag;
+}
+
+fn recordFlag(diag: ?*cli_diag.Diag, arg: []const u8) void {
+    if (diag) |d| d.* = .{ .flag = arg };
+}
+
+fn parseRunFlag(options: *Options, argv: []const []const u8, index: *usize) !bool {
+    if (try world_flags.parse(options, argv, index)) return true;
+    if (try parseDebug(options, argv, index)) return true;
+    if (try run_flags.parseLimits(options, argv, index)) return true;
+    if (try run_flags.parseStops(options, argv, index)) return true;
+    return run_flags.parseDumps(options, argv, index);
 }
 
 /// Parse one-shot CPU-load command flags.
 fn parseCtl(argv: []const []const u8) !Options {
     const args = try ctl.args.parse(argv);
-    var options = try parseRun(args.slice());
+    var options = try parseRun(args.slice(), null);
     options.ctl_cpu_load = true;
     options.cpu_load = true;
     return options;
@@ -272,7 +316,8 @@ fn parseCtl(argv: []const []const u8) !Options {
 /// Flags that inspect a run rather than shape the board.
 fn parseDebug(options: *Options, argv: []const []const u8, index: *usize) !bool {
     if (try args_api.parse(&options.frames, argv, index)) return true;
-    if (try parseStateOrCoverage(options, argv, index)) return true;
+    if (try state_args.parse(&options.state, argv, index)) return true;
+    if (try coverage_cli.parse(&options.coverage, argv, index)) return true;
     const flag = argv[index.*];
     if (std.mem.eql(u8, flag, "--cpu1")) {
         options.cpu1_path = try world_flags.next(argv, index);
@@ -340,11 +385,6 @@ fn parseCpuAndCounters(options: *Options, argv: []const []const u8, index: *usiz
         options.stop_on_undefined = true;
     } else return false;
     return true;
-}
-
-fn parseStateOrCoverage(options: *Options, argv: []const []const u8, index: *usize) !bool {
-    if (try state_args.parse(&options.state, argv, index)) return true;
-    return coverage_cli.parse(&options.coverage, argv, index);
 }
 
 fn reportForm(value: []const u8) !bool {
@@ -692,6 +732,26 @@ test "--parts-dir records a hardware parts directory path" {
     const with_dir = try parse(&.{ "emu", "a.elf", "--parts-dir", "parts" });
     try std.testing.expectEqualStrings("parts", with_dir.parts_dir.?);
     try std.testing.expectError(error.MissingValue, parse(&.{ "emu", "a.elf", "--parts-dir" }));
+}
+
+test "CLI accepts flags before the ELF path, supports --, and rejects leading unknown flags (RA8EMU-1722, RA8EMU-1723)" {
+    const before = try parse(&.{ "emu", "--part", "ra8d2", "--instructions", "128", "app.elf" });
+    try std.testing.expectEqualStrings("app.elf", before.path);
+    try std.testing.expectEqual(Part.ra8d2, before.part);
+    try std.testing.expectEqual(@as(?usize, 128), before.instructions);
+
+    const dashed = try parse(&.{ "emu", "--instructions", "64", "--", "-weird.elf" });
+    try std.testing.expectEqualStrings("-weird.elf", dashed.path);
+    try std.testing.expectEqual(@as(?usize, 64), dashed.instructions);
+
+    var diag: cli_diag.Diag = .{};
+    try std.testing.expectError(error.UnknownFlag, parseDiag(&.{ "emu", "--help" }, &diag));
+    try std.testing.expectEqualStrings("--help", diag.flag.?);
+
+    diag = .{};
+    try std.testing.expectError(error.BadValue, parseDiag(&.{ "emu", "a.elf", "--report", "yaml" }, &diag));
+    try std.testing.expectEqualStrings("--report", diag.flag.?);
+    try std.testing.expectEqualStrings("yaml", diag.value.?);
 }
 
 test {

@@ -23,6 +23,11 @@ pub const Buffers = struct {
     listener: ?*Listener = null,
 
     pub fn pump(self: Buffers, context: *served.Context) !void {
+        if (context.session) |sess| {
+            if (context.worker) |w| w.acquire();
+            defer if (context.worker) |w| w.release();
+            context.ext.drain(sess);
+        }
         if (self.listener) |listener| {
             if (listener.gdb.items.len > 0) {
                 if (context.worker) |w| w.acquire();

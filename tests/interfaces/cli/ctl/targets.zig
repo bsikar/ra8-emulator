@@ -12,10 +12,10 @@ fn writeFakeJlink(tmp: *std.testing.TmpDir, alloc: std.mem.Allocator) ![:0]u8 {
         const script =
             "@echo off\r\n" ++
             "if \"%~5\"==\"-CommandFile\" (\r\n" ++
-            "  echo J-Link[0]: Connection: USB, Serial number: 1083322193, ProductName: J-Link-OB-RA4M2\r\n" ++
+            "  echo J-Link[0]: Connection: USB, Serial number: 2, ProductName: J-Link-OB-RA4M2\r\n" ++
             "  exit /b 0\r\n" ++
             ")\r\n" ++
-            "echo S/N: 1083322193\r\n" ++
+            "echo S/N: 2\r\n" ++
             "echo E000ED00 = 410FD232 \r\n" ++
             "echo Verify successful.\r\n" ++
             "exit /b 0\r\n";
@@ -25,10 +25,10 @@ fn writeFakeJlink(tmp: *std.testing.TmpDir, alloc: std.mem.Allocator) ![:0]u8 {
     const script =
         "#!/bin/sh\n" ++
         "if [ \"$5\" = \"-CommandFile\" ]; then\n" ++
-        "  echo 'J-Link[0]: Connection: USB, Serial number: 1083322193, ProductName: J-Link-OB-RA4M2'\n" ++
+        "  echo 'J-Link[0]: Connection: USB, Serial number: 2, ProductName: J-Link-OB-RA4M2'\n" ++
         "  exit 0\n" ++
         "fi\n" ++
-        "echo 'S/N: 1083322193'\n" ++
+        "echo 'S/N: 2'\n" ++
         "echo 'E000ED00 = 410FD232 '\n" ++
         "echo 'Verify successful.'\n" ++
         "exit 0\n";
@@ -115,7 +115,7 @@ test "target CLI flash preserves valid JSON reply across automatic reservation r
     try std.json.Stringify.encodeJsonString(scratch, .{}, &cfg_writer);
     try cfg_writer.writeAll(",\"device\":\"R7FA8E1AF\",\"cpuid\":\"0x410FD232\",\"flash_enabled\":true," ++
         "\"flash_base\":33554432,\"flash_size\":1048576,\"target\":{\"managed\":false,\"host_id\":\"bench\"," ++
-        "\"probe_id\":\"jlink-a\",\"board_id\":\"fpb-ra8e1\",\"probe_serial\":\"001083322193\",\"transport\":\"jlink-usb\"}}]");
+        "\"probe_id\":\"jlink-a\",\"board_id\":\"fpb-ra8e1\",\"probe_serial\":\"000000000002\",\"transport\":\"jlink-usb\"}}]");
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "flash_targets.json", .data = cfg_writer.buffered() });
     const cfg_path = try tmp.dir.realPathFileAlloc(std.testing.io, "flash_targets.json", gpa);
     defer gpa.free(cfg_path);

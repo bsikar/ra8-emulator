@@ -54,6 +54,7 @@ pub fn addressOf(event: api.Event) u32 {
 
 /// Send every queued session event a subscribed core produced through `server`.
 pub fn pump(context: *Context, server: anytype, tx: []u8) !void {
+    try emitInitialLeds(context, server, tx);
     const id = context.session_feed orelse return;
     var events: [batch]api.Event = undefined;
     while (true) {
@@ -71,6 +72,25 @@ pub fn pump(context: *Context, server: anytype, tx: []u8) !void {
             try server.emit(proto.SessionEvent, @backingInt(proto.Topic.session), sent, tx);
         }
         if (read.count < batch) return;
+    }
+}
+
+fn emitInitialLeds(context: *Context, server: anytype, tx: []u8) !void {
+    const leds = context.led_levels orelse return;
+    const cores = [_]proto.Core{ .cpu0, .cpu1 };
+    for (cores, 0..) |core, idx| {
+        if (!context.pending_led_sync[idx] or !context.wants(core, .session)) continue;
+        context.pending_led_sync[idx] = false;
+        const mask = leds.maskFn(leds.context);
+        for (0..leds.count) |i| {
+            const level: u32 = (mask >> @intCast(i)) & 1;
+            const sent: proto.SessionEvent = .{
+                .core = core,
+                .kind = .led_changed,
+                .address = @as(u32, @intCast(i)) | (level << 8),
+            };
+            try server.emit(proto.SessionEvent, @backingInt(proto.Topic.session), sent, tx);
+        }
     }
 }
 
@@ -115,4 +135,39 @@ test "module loads, unloads and faults go out under their own wire kinds" {
     try std.testing.expectEqual(proto.EventKind.module_loaded, feed.wireKind(.module_loaded).?);
     try std.testing.expectEqual(proto.EventKind.module_unloaded, feed.wireKind(.module_unloaded).?);
     try std.testing.expectEqual(proto.EventKind.module_faulted, feed.wireKind(.module_faulted).?);
+}
+
+test "RA8EMU-1715: initial LED states are emitted on Topic.session subscribe" {
+    const Dummy = struct {
+        mask: u32 = 0b101,
+        fn read(ctx: *anyopaque) u32 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.mask;
+        }
+    };
+    const Capture = struct {
+        addrs: [8]u32 = @splat(0),
+        count: usize = 0,
+        fn emit(self: *@This(), comptime T: type, _: u16, value: T, _: []u8) !void {
+            if (T == proto.SessionEvent and self.count < self.addrs.len) {
+                self.addrs[self.count] = value.address;
+                self.count += 1;
+            }
+        }
+    };
+    var dummy: Dummy = .{};
+    var ctx: Context = .{
+        .scratch = &.{},
+        .topics = .{ 1 << (@backingInt(proto.Topic.session) - @backingInt(proto.Topic.stop)), 0 },
+        .led_levels = .{ .context = &dummy, .maskFn = Dummy.read, .count = 3 },
+        .pending_led_sync = .{ true, false },
+    };
+    var cap: Capture = .{};
+    var tx: [64]u8 = undefined;
+    try feed.pump(&ctx, &cap, &tx);
+    try std.testing.expectEqual(@as(usize, 3), cap.count);
+    try std.testing.expectEqual(@as(u32, 0x100), cap.addrs[0]);
+    try std.testing.expectEqual(@as(u32, 0x001), cap.addrs[1]);
+    try std.testing.expectEqual(@as(u32, 0x102), cap.addrs[2]);
+    try std.testing.expect(!ctx.pending_led_sync[0]);
 }

@@ -390,7 +390,7 @@ test "J-Link USB scan matches only pinned serials across reordering drops leases
         .host_id = "bench",
         .probe_id = "jlink-a",
         .board_id = "fpb-ra8e1",
-        .probe_serial = "001083322193",
+        .probe_serial = "000000000002",
         .transport = transport,
         .managed = false,
         .operations = if (has_uart) operations_uart else operations_debug,
@@ -428,7 +428,7 @@ test "J-Link USB scan matches only pinned serials across reordering drops leases
 
     apply(&registry, &probes, &.{
         .{ .serial = 1088957027, .product = "J-Link-OB-RA4M2" },
-        .{ .serial = 1083322193, .product = "J-Link-OB-RA4M2" },
+        .{ .serial = 2, .product = "J-Link-OB-RA4M2" },
     });
     const gen_a = registry.entries[0].?.generation;
     const gen_b = registry.entries[1].?.generation;
@@ -441,7 +441,7 @@ test "J-Link USB scan matches only pinned serials across reordering drops leases
     });
     try std.testing.expect(probes[0].lease != null);
 
-    // Unplugging serial 1083322193 drops only its lease; 1088957027 stays connected.
+    // Unplugging serial 2 drops only its lease; 1088957027 stays connected.
     apply(&registry, &probes, &.{.{ .serial = 1088957027, .product = "J-Link-OB-RA4M2" }});
     try std.testing.expect(probes[0].lease == null);
     try std.testing.expectEqual(.disconnected, registry.entries[0].?.target.connection);

@@ -6,6 +6,7 @@
 //! to stderr.
 const std = @import("std");
 
+const cli_diag = @import("cli_diag.zig");
 const history = @import("ra8_host").history;
 
 const bind = struct {
@@ -230,13 +231,20 @@ fn absolutePath(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![]c
 }
 
 pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !u8 {
+    if (argv.len >= 3 and cli_diag.hasHelpFlag(argv[2..])) {
+        cli_diag.writeStdout(io, usage);
+        return 0;
+    }
     const command = parse(argv) catch {
         std.Io.File.stderr().writeStreamingAll(io, usage) catch |err| {
             std.log.err("history: failed to write usage: {s}", .{@errorName(err)});
         };
         return 2;
     };
-    var base = try openRoot(allocator, io, command.root);
+    var base = openRoot(allocator, io, command.root) catch |err| {
+        std.debug.print("history: cannot open root '{s}': {s}\n", .{ command.root, @errorName(err) });
+        return 1;
+    };
     defer base.close();
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
@@ -493,4 +501,12 @@ test "the history command line sweeps a closed session's orphans and removes it"
     defer allocator.free(name);
     try std.testing.expectEqual(@as(u8, 0), try removeOne(&base, &rm_stream, name, false));
     try std.testing.expectError(error.NotFound, base.owns(name));
+}
+
+test "history --help exits 0 and missing root returns exit 1 without error trace (RA8EMU-1724, RA8EMU-1726)" {
+    try std.testing.expect(cli_diag.hasHelpFlag(&.{"--help"}));
+    try std.testing.expectEqual(
+        @as(u8, 1),
+        try run(std.testing.allocator, std.testing.io, &.{ "emu", "history", "--root", "/nonexistent/ra8_hist", "ls" }),
+    );
 }

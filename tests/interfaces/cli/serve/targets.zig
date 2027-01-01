@@ -40,12 +40,12 @@ test "jlink and agent bindings require pinned serials absolute paths and unique 
         (if (builtin.os.tag == .windows) "C:\\\\tmp" else "/tmp") ++
         "\",\"device\":\"Cortex-M85\",\"cpuid\":\"0x410FD232\",\"target\":{" ++
         "\"managed\":false,\"host_id\":\"h\",\"board_id\":\"b1\",\"probe_id\":\"p1\"," ++
-        "\"probe_serial\":\"001083322193\",\"transport\":\"jlink-usb\"}}," ++
+        "\"probe_serial\":\"000000000002\",\"transport\":\"jlink-usb\"}}," ++
         "{\"kind\":\"jlink\",\"program\":\"JLink\",\"scratch\":\"" ++
         (if (builtin.os.tag == .windows) "C:\\\\tmp" else "/tmp") ++
         "\",\"device\":\"Cortex-M33\",\"cpuid\":\"0x410FD214\",\"target\":{" ++
         "\"managed\":false,\"host_id\":\"h\",\"board_id\":\"b2\",\"probe_id\":\"p2\"," ++
-        "\"probe_serial\":\"1083322193\",\"transport\":\"jlink-usb\"}}]";
+        "\"probe_serial\":\"2\",\"transport\":\"jlink-usb\"}}]";
     try tmp.dir.writeFile(io, .{ .sub_path = "dup.json", .data = dup_serial });
     const dup_path = try tmp.dir.realPathFileAlloc(io, "dup.json", alloc);
     defer alloc.free(dup_path);
@@ -97,7 +97,7 @@ test "agent bindings reject mixed tcp-and-profile fields and mismatched specs un
     defer alloc.free(secret_path);
     const hosts_a = try tmp.dir.realPathFileAlloc(io, "hosts-a", alloc);
     defer alloc.free(hosts_a);
-    const desc_a = testDescriptor("host-1", "board-1", "probe-1", "001083322193");
+    const desc_a = testDescriptor("host-1", "board-1", "probe-1", "000000000002");
     const desc_b = testDescriptor("host-1", "board-2", "probe-2", "001088957027");
 
     try expectBindingError(&tmp, "mixed-prof.json", &.{.{
@@ -145,7 +145,7 @@ test "agent profile uniqueness scopes profile names by hosts_file" {
     defer alloc.free(hosts_a);
     const hosts_b = try tmp.dir.realPathFileAlloc(io, "hosts-b", alloc);
     defer alloc.free(hosts_b);
-    const desc_a = testDescriptor("host-1", "board-1", "probe-1", "001083322193");
+    const desc_a = testDescriptor("host-1", "board-1", "probe-1", "000000000002");
     const desc_c = testDescriptor("host-2", "board-3", "probe-3", "001088957027");
 
     try expectBindingError(&tmp, "dup-prof.json", &.{
@@ -170,7 +170,7 @@ test "agent profile uniqueness scopes profile names by hosts_file" {
 test "jlink flash_enabled requires bounded flash window and non-jlink kinds reject flash fields" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const desc = testDescriptor("host-1", "fpb-ra8e1", "jlink-a", "001083322193");
+    const desc = testDescriptor("host-1", "fpb-ra8e1", "jlink-a", "000000000002");
     const scratch_dir = if (builtin.os.tag == .windows) "C:\\tmp" else "/tmp";
 
     try expectBindingError(&tmp, "rsp-flash.json", &.{.{
@@ -209,7 +209,7 @@ test "use_board_profile populates arrived Renesas board parameters and refuses a
             .program = "JLink",
             .scratch = scratch_dir,
             .use_board_profile = true,
-            .target = testDescriptor("bench", "fpb-ra8e1", "jlink-e1", "001083322193"),
+            .target = testDescriptor("bench", "fpb-ra8e1", "jlink-e1", "000000000002"),
         },
         .{
             .kind = .jlink,
@@ -239,7 +239,7 @@ test "use_board_profile populates arrived Renesas board parameters and refuses a
             .program = "JLink",
             .scratch = scratch_dir,
             .use_board_profile = true,
-            .target = testDescriptor("bench", absent, "jlink-x", "001083322193"),
+            .target = testDescriptor("bench", absent, "jlink-x", "000000000002"),
         }}, error.ProfileUnavailable);
     }
 
@@ -249,7 +249,7 @@ test "use_board_profile populates arrived Renesas board parameters and refuses a
         .scratch = scratch_dir,
         .use_board_profile = true,
         .cpuid = "0x410FD214",
-        .target = testDescriptor("bench", "fpb-ra8e1", "jlink-e1", "001083322193"),
+        .target = testDescriptor("bench", "fpb-ra8e1", "jlink-e1", "000000000002"),
     }}, error.InvalidEndpoint);
 
     try expectBindingError(&tmp, "override-flash.json", &.{.{
@@ -260,7 +260,7 @@ test "use_board_profile populates arrived Renesas board parameters and refuses a
         .flash_enabled = true,
         .flash_base = 0x0200_0000,
         .flash_size = 0x0010_0000,
-        .target = testDescriptor("bench", "fpb-ra8e1", "jlink-e1", "001083322193"),
+        .target = testDescriptor("bench", "fpb-ra8e1", "jlink-e1", "000000000002"),
     }}, error.InvalidEndpoint);
 
     try expectBindingError(&tmp, "bad-part-chars.json", &.{.{
@@ -271,7 +271,7 @@ test "use_board_profile populates arrived Renesas board parameters and refuses a
         .cpuid = "0x410FD232",
         .part_addr = 0x0300_80F0,
         .expected_part = "R7FA8\"E1",
-        .target = testDescriptor("bench", "fpb-ra8e1", "jlink-e1", "001083322193"),
+        .target = testDescriptor("bench", "fpb-ra8e1", "jlink-e1", "000000000002"),
     }}, error.InvalidEndpoint);
 }
 
