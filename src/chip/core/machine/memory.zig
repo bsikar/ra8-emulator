@@ -174,6 +174,10 @@ pub const MemoryMap = struct {
         return if (self.regionByRole(.sdram)) |entry| entry.base else memmap.sdram_base;
     }
 
+    pub fn flashBase(self: *const MemoryMap) u32 {
+        return if (self.regionByRole(.flash)) |entry| entry.base else memmap.mram_base;
+    }
+
     pub fn sramBase(self: *const MemoryMap) u32 {
         return if (self.regionByRole(.sram)) |entry| entry.base else memmap.sram_base;
     }

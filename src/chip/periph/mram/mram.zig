@@ -22,8 +22,10 @@
 //!   nonvolatile OTP cells and anti-rollback counters.
 const std = @import("std");
 
+const code_mram = @import("../../core/cpu/memory/code_mram.zig");
 const exec = @import("exec.zig");
 const Guest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
+const Initiator = @import("../../core/cpu/memory/initiator.zig").Initiator;
 const lanes = @import("../lanes.zig");
 const maci = @import("../maci.zig");
 const periph = @import("../registry.zig");
@@ -235,8 +237,17 @@ pub const Mram = struct {
         return self.shadow[word];
     }
 
+    pub fn codeGateHook(self: *Mram) code_mram.Hook {
+        return .{
+            .context = self,
+            .allowWrite = codeGateThunk,
+        };
+    }
+
     pub fn attach(self: *Mram, bus: *periph.Bus, machine: Guest) periph.Error!void {
         self.memory = machine;
+        machine.store.code_mram = self.codeGateHook();
+        machine.store.tlb_epoch +%= 1;
         _ = option_window.map(machine) catch {
             self.faulted +%= 1;
         };
@@ -314,6 +325,11 @@ fn codeReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn codeWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Mram = @ptrCast(@alignCast(context));
     self.codeWrite(address, width, value);
+}
+
+fn codeGateThunk(context: *anyopaque, initiator: Initiator, address: u32, len: usize) bool {
+    const self: *Mram = @ptrCast(@alignCast(context));
+    return self.code.allowStore(initiator, address, len);
 }
 
 const mram = @This();
@@ -660,14 +676,17 @@ test "the command port reads zero" {
     try std.testing.expectEqual(@as(u32, 0), block.readFn(block.context, port, 4));
 }
 
-test "the code-MRAM page reports idle and ready and shadows the gate" {
+test "the code-MRAM page reports idle and ready and enforces keyed gate writes" {
     var unit = mram.Mram.init(std.testing.allocator);
     defer unit.deinit();
 
     const status = mram.code_page.base + mram.code_page.off_mrcps;
     try std.testing.expectEqual(mram.code_page.ready, unit.codeRead(status, 4));
-    unit.codeWrite(mram.code_page.base, 4, 0xA5A5_0001);
-    try std.testing.expectEqual(@as(u32, 0xA5A5_0001), unit.codeRead(mram.code_page.base, 4));
+    unit.codeWrite(mram.code_page.base, 2, 0xA501);
+    try std.testing.expectEqual(@as(u32, 0), unit.codeRead(mram.code_page.base, 2));
+    try std.testing.expectEqual(@as(u32, 1), unit.code.keyless);
+    unit.codeWrite(mram.code_page.base, 2, 0x8601);
+    try std.testing.expectEqual(@as(u32, 1), unit.codeRead(mram.code_page.base, 2));
 }
 
 test "the three windows are where the manual puts them" {

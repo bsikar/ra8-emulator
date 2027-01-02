@@ -1,4 +1,5 @@
 //! The Zig core's own memory (RA8EMU-480/485), one import for src/root.zig.
+pub const code_mram = @import("code_mram.zig");
 pub const external_port = @import("external_port.zig");
 pub const extra = @import("extra.zig");
 pub const guest = @import("guest/guest.zig");

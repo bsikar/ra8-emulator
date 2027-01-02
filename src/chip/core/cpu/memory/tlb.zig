@@ -289,7 +289,8 @@ pub fn resolvePage(store: *Store, page: u32) ?Entry {
     for (regions) |reg| {
         if (!isFastRegion(reg) or !reg.covers(page, 1)) continue;
         const backing = memory_bus.fastBacking(store, reg.base) orelse return null;
-        return buildEntry(page, reg.base, page - reg.base, backing, reg.perms.write, reg.role == .sram, reg.track_code);
+        const writable = reg.perms.write and !(reg.role == .flash and store.codeMram() != null);
+        return buildEntry(page, reg.base, page - reg.base, backing, writable, reg.role == .sram, reg.track_code);
     }
     return resolveAliasPage(store, desc, page);
 }
@@ -307,7 +308,7 @@ fn resolveAliasPage(store: *Store, desc: *const memory_map.MemoryMap, page: u32)
             alias.of,
             page - alias.view,
             backing,
-            alias.perms.write and target.perms.write,
+            alias.perms.write and target.perms.write and !(target.role == .flash and store.codeMram() != null),
             target.role == .sram,
             target.track_code,
         );

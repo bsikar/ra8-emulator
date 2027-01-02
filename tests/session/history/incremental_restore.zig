@@ -374,12 +374,12 @@ test "getSpaceSlice resolves all 8 CPU0 and CPU1 RAM spaces distinctly with Dirt
     var m1 = try incremental_restore.capture(allocator, &live.files, pos1, 1, null, obj_store, null);
     defer m1.deinit(allocator);
     dirty.clearAll();
-    try live.store.write(.cpu0, memmap.mram_base + 0x2000, &.{ 0x11, 0x22 });
+    try live.store.program(.cpu0, memmap.mram_base + 0x2000, &.{ 0x11, 0x22 });
     try live.store.write(.cpu0, memmap.dtcm_base + 0x2000, &.{ 0x33, 0x44 });
     try live.store.write(.cpu0, memmap.sram_base + 0x3000, &.{ 0x55, 0x66 });
     try live.store.write(.cpu0, memmap.sdram_base + 0x4000, &.{ 0x77, 0x88 });
     try live.store.write(.cpu0, memmap.ppb_base + 0x5000, &.{ 0x99, 0xaa });
-    try live.pair.store.?.write(.cpu1, memmap.mram_base + 0x2000, &.{ 0xbb, 0xcc });
+    try live.pair.store.?.program(.cpu1, memmap.mram_base + 0x2000, &.{ 0xbb, 0xcc });
     try live.pair.store.?.write(.cpu1, memmap.dtcm_base + 0x2000, &.{ 0xdd, 0xee });
     try live.pair.store.?.write(.cpu1, memmap.ppb_base + 0x5000, &.{ 0xf1, 0xf2 });
     try std.testing.expect(dirty.isDirty(.cpu0_mram, 2) and dirty.isDirty(.cpu0_dtcm, 2));
