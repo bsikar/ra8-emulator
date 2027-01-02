@@ -16,7 +16,7 @@ const stick_half = @import("ra8_components").usb.stick.snapshot;
 
 pub const Error = file.Error || fields.Error || error{Missing};
 
-const skip: []const []const u8 = &.{ "host.xfer.far", "echo.storage", "cable", "bridge", "stick" };
+const skip: []const []const u8 = &.{ "host.xfer.far", "device.host_xfer.far", "echo.storage", "cable", "bridge", "stick" };
 
 pub fn save(board: anytype, writer: anytype) !void {
     var counter: std.Io.Writer.Discarding = .init(&.{});

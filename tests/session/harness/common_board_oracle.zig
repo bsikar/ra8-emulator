@@ -237,7 +237,7 @@ fn hashBusesDisplayAndStorage(h: *Hasher, board: *const Board) void {
     h.int(board.nor.capacity);
     h.int(board.nor.live());
 
-    h.autoExcept(board.usb, .{ "host.xfer.far", "echo.storage", "cable", "bridge", "stick" });
+    h.autoExcept(board.usb, .{ "host.xfer.far", "device.host_xfer.far", "echo.storage", "cable", "bridge", "stick" });
     h.autoExcept(board.usb.stick, .{ "disk", "data", "sink", "obs" });
     hashUsbStickCursor(h, &board.usb.stick, board.usb.stick.data);
     hashUsbStickCursor(h, &board.usb.stick, board.usb.stick.sink);
