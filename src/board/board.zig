@@ -287,7 +287,7 @@ pub const Board = struct {
     /// Decryption-on-the-fly stage ahead of each xSPI controller (no AES core;
     /// tracks control word and conversion area programming).
     cipher: dotf.Dotf,
-    /// Observable unmodelled RSIP-E50D crypto/TRNG aperture (0x403B_0000..0x403B_0FFF).
+    /// Behavioral RSIP-E50D crypto/TRNG/key-wrap peripheral (0x403B_0000..0x403B_1FFF).
     rsip: rsip.Rsip = .{},
     /// The SD host controller, and the card in its slot (plugged in attach()).
     card: sdhi.Sdhi,

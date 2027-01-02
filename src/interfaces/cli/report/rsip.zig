@@ -15,15 +15,15 @@ const Writer = *std.Io.Writer;
 pub fn section(board: *const Board, out: Writer) !void {
     const unit = &board.rsip;
     if (unit.quiet()) return;
+    const kind = if (unit.strict) "STRICT FAULT APERTURE" else "BEHAVIORAL MODEL";
     try out.print(
-        "RSIP: UNMODELLED CRYPTO/TRNG APERTURE ACCESSED ({d} read, {d} written, " ++
+        "RSIP: {s} ACCESSED ({d} read, {d} written, {d} op(s), " ++
             "{d} NS read, {d} NS written, {d} distinct offset(s))\n",
-        .{ unit.reads, unit.writes, unit.ns_reads, unit.ns_writes, unit.distinctOffsets() },
+        .{ kind, unit.reads, unit.writes, unit.ops_executed, unit.ns_reads, unit.ns_writes, unit.distinctOffsets() },
     );
-    try out.print(
-        "RSIP: RAZ/WI zero readback is NOT valid for crypto, key, or TRNG entropy validation\n",
-        .{},
-    );
+    if (unit.unmodelled_ops != 0) {
+        try out.print("RSIP: {d} unmodelled operation(s) rejected\n", .{unit.unmodelled_ops});
+    }
     if (unit.faulted_reads != 0 or unit.faulted_writes != 0) {
         try out.print(
             "RSIP: strict mode faulted {d} read(s) and {d} write(s)\n",
@@ -74,8 +74,7 @@ test "RSIP report surfaces warning, NS counts, strict faults, and overflow" {
     defer text.deinit();
     try section(&board, &text.writer);
     const out = text.written();
-    try std.testing.expect(std.mem.indexOf(u8, out, "UNMODELLED CRYPTO/TRNG APERTURE ACCESSED") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "NOT valid for crypto, key, or TRNG entropy validation") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "STRICT FAULT APERTURE ACCESSED") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "strict mode faulted 18 read(s) and 1 write(s)") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "0x403B0010 (+0x010)") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "last_write=0x0000ABCD") != null);

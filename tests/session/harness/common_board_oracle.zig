@@ -23,8 +23,8 @@ pub const board_included = .{
     "clock",           "can",         "mailbox",              "npu",            "lowpower",   "interval",         "pwm",
     "pwm_delay",       "ptp",         "monitors",             "watchdog",       "heartbeat",  "link",             "receiver",
     "host",            "causes",      "control",              "clears",         "caches",     "regions",          "regions_ns",
-    "guard",           "partitions",  "ra4t1",                "ext",            "reboot",     "part",             "fcache",
-    "hx",
+    "guard",           "partitions",  "ra4t1",                "rsip",           "ext",        "reboot",           "part",
+    "fcache",          "hx",
 };
 
 pub const board_excluded = .{
@@ -42,7 +42,6 @@ pub const board_excluded = .{
     .{ .name = "panel_vsync", .reason = "Root vsync config; live phase is in display.output.vsync" },
     .{ .name = "machine", .reason = "Root machine topology; hashed by name alongside board.part" },
     .{ .name = "debug_auth", .reason = "CoreSight CPU_DBG latches excluded from RA8 snapshot sections" },
-    .{ .name = "rsip", .reason = "Unmodelled RSIP-E50D telemetry and strict flag excluded from RA8 snapshot sections" },
     .{ .name = "irq_override", .reason = "Optional embedder external interrupt source wiring" },
     .{ .name = "custom_part", .reason = "Optional embedder CustomPart plugin mount handle" },
 };
@@ -117,6 +116,7 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.causes.masks, .{ "protection", "watchdog_armed", "heartbeat_armed" });
     h.autoExcept(board.guard, .{"unit"});
     h.autoExcept(board.fcache, .{"protection"});
+    h.autoExcept(board.rsip, .{"nonsecure_flag"});
     h.autoExcept(board.ra4t1, .{
         "fcache.protection",
         "pscu.protection",

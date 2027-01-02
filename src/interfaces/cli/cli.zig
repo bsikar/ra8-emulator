@@ -191,6 +191,8 @@ pub const Options = struct {
     /// `--camera-source KIND[:ARG]`: where the CEU's pixels come from.
     camera: host_api.camera.source_spec.Spec = .{},
     coverage: coverage_cli.Options = .{},
+    /// `--rsip-strict`: fault all RSIP-E50D reads/writes instead of running the behavioral model.
+    rsip_strict: bool = false,
 
     /// The names asked for, as a slice rather than the fixed array.
     pub fn dumps(self: *const Options) []const []const u8 {
@@ -724,6 +726,11 @@ test "a timed run gets its window after boot headroom" {
     const options = try parse(&[_][]const u8{ "emu", "a.elf", "--ms", "1" });
     try std.testing.expectEqual(budget + instructions_per_ms, options.budgetFor(false));
     try std.testing.expectEqual(std.math.maxInt(usize), ceilingFor(std.math.maxInt(u64)));
+}
+
+test "--rsip-strict enables RSIP strict fault mode" {
+    try std.testing.expect(!(try parse(&.{ "emu", "a.elf" })).rsip_strict);
+    try std.testing.expect((try parse(&.{ "emu", "a.elf", "--rsip-strict" })).rsip_strict);
 }
 
 test "--parts-dir records a hardware parts directory path" {

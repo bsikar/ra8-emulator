@@ -198,6 +198,7 @@ pub const text =
     "                     device jack, in place of the stand-in device\n" ++
     "  --usbip PORT       export the FS device to usbip hosts on\n" ++
     "                     127.0.0.1:PORT while the run goes (3240 is usbip's)\n" ++
+    "  --rsip-strict      fault all RSIP-E50D reads/writes (assert zero crypto ops)\n" ++
     "  --no-bus-errors    end the run with a fault report on an access\n" ++
     "                     nothing maps, instead of the precise BusFault\n" ++
     "                     the part raises (the default); --bus-errors is\n" ++

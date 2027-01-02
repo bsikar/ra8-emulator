@@ -78,6 +78,7 @@ pub fn fit(board: *Board, allocator: std.mem.Allocator, io: std.Io, options: cli
     board.machine = chosen;
     board.part = chosen.part;
     board.memory_monitors = .{ .cms = options.cms, .sfs = options.sfs };
+    board.rsip.strict = options.rsip_strict;
     board.wire.click = options.click;
     // A run's RTC counts virtual time (RA8EMU-185): with idle fast-forward a
     // sleeping core reaches the next second edge, so the geared clock the

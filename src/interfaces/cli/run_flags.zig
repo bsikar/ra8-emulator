@@ -35,6 +35,10 @@ pub fn parseLimits(options: anytype, argv: []const []const u8, index: *usize) !b
         options.part_name = try nextValue(argv, index);
         return true;
     }
+    if (std.mem.eql(u8, arg, "--rsip-strict")) {
+        options.rsip_strict = true;
+        return true;
+    }
     return false;
 }
 

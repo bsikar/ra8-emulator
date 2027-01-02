@@ -21,6 +21,8 @@ pub fn section(j: anytype, board: *const Board) !void {
     try j.field("ns_writes", unit.ns_writes);
     try j.field("faulted_reads", unit.faulted_reads);
     try j.field("faulted_writes", unit.faulted_writes);
+    try j.field("ops_executed", unit.ops_executed);
+    try j.field("unmodelled_ops", unit.unmodelled_ops);
     try j.field("distinct_offsets", unit.distinctOffsets());
     try j.field("overflow_offsets", unit.overflow_offsets);
     try j.open("offsets", '[');

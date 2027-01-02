@@ -72,7 +72,7 @@ pub const pscu = @import("periph/pscu.zig");
 pub const registry = @import("periph/registry.zig");
 pub const reset = @import("periph/reset.zig");
 pub const riic = @import("periph/riic/riic.zig");
-pub const rsip = @import("periph/rsip.zig");
+pub const rsip = @import("periph/rsip/rsip.zig");
 pub const rtc = @import("periph/rtc/rtc.zig");
 pub const rtt = @import("periph/rtt/rtt.zig");
 pub const sau = @import("periph/sau/sau.zig");
@@ -187,6 +187,7 @@ test {
     _ = registry;
     _ = reset;
     _ = riic;
+    _ = rsip;
     _ = rtc;
     _ = rtt;
     _ = sau;
