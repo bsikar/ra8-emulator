@@ -12,7 +12,7 @@ const BoardBus = @import("board_bus.zig").BoardBus;
 const boot_hooks = @import("boot_hooks.zig");
 const Bus = @import("bus.zig").Bus;
 const bus_fault = @import("../../periph/bus_fault.zig");
-const cache = @import("../../periph/cache/cache.zig");
+const cache_mod = @import("../../periph/cache/cache.zig");
 const Choice = @import("choice.zig").Choice;
 const code_lines = @import("code_lines.zig");
 const cpu_mod = @import("cpu.zig");
@@ -118,7 +118,7 @@ pub const Wiring = struct {
     /// The Non-secure MPU, banked beside `regions`.
     regions_ns: ?*mpu.Mpu = null,
     clears: ?*fault_clear.Clears = null,
-    caches: ?*cache.Cache = null,
+    caches: ?*cache_mod.Cache = null,
     tcm: ?*tcm_mod.Tcm = null,
     /// The SysTick timers whose arming ends a stretch.
     cut: ?*cpu_mod.systick_cut.Cut = null,

@@ -183,7 +183,7 @@ fn fileTcm(guest_memory: GuestBus, memory: bus.Bus, unit: *tcm_mod.Tcm, address:
     if (unit.observeControlWrite(address, word)) |canonical| {
         try putWord(memory, address, canonical);
         switch (guest_memory) {
-            .store => |s| unit.syncBacking(s.store),
+            .store => |s| unit.syncBacking(s.store) catch return bus.Error.Unmapped,
         }
     }
 }

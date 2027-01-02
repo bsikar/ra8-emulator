@@ -227,13 +227,21 @@ pub const Tcm = struct {
 
     /// Map backing pages into `store` for enabled ITCM (up to 128 KiB) and any
     /// DTCM capacity above the default 64 KiB ECC floor (up to 128 KiB).
-    pub fn syncBacking(self: *const Tcm, store: *Store) void {
+    pub fn syncBacking(self: *const Tcm, store: *Store) error{ Full, OutOfMemory }!void {
         if (self.itcmEnabled() and !store.backed(memmap.itcm_base, 1)) {
-            _ = store.map(memmap.itcm_base, self.itcm_bytes) catch {};
+            store.map(memmap.itcm_base, self.itcm_bytes) catch |err| switch (err) {
+                error.Mapped => {},
+                error.Full => return error.Full,
+                error.OutOfMemory => return error.OutOfMemory,
+            };
         }
         const floor = memmap.dtcm_end - memmap.dtcm_base;
         if (self.dtcmEnabled() and self.dtcm_bytes > floor and !store.backed(memmap.dtcm_end, 1)) {
-            _ = store.map(memmap.dtcm_end, self.dtcm_bytes - floor) catch {};
+            store.map(memmap.dtcm_end, self.dtcm_bytes - floor) catch |err| switch (err) {
+                error.Mapped => {},
+                error.Full => return error.Full,
+                error.OutOfMemory => return error.OutOfMemory,
+            };
         }
     }
 
@@ -491,7 +499,7 @@ test "ITCMCR and DTCMCR expose 128 KiB SZ read-only and dynamically back ITCM/DT
     try std.testing.expect(!store.backed(test_memmap.itcm_base, 4));
     try std.testing.expect(!store.backed(test_memmap.dtcm_end, 4));
 
-    unit.syncBacking(&store);
+    try unit.syncBacking(&store);
     try std.testing.expect(store.backed(test_memmap.itcm_base, 4));
     try std.testing.expect(store.backed(test_memmap.itcm_base + 128 * 1024 - 4, 4));
     try std.testing.expect(!store.backed(test_memmap.itcm_base + 128 * 1024, 4));

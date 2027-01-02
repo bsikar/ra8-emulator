@@ -206,7 +206,7 @@ const Fixture = struct {
     }
 
     fn relock(self: *Fixture) void {
-        self.protection.write(test_prcr.win_base, 2, test_prcr.lockWord());
+        self.protection.write(test_prcr.win_base, 2, test_prcr.unlockWord(0));
     }
 };
 
