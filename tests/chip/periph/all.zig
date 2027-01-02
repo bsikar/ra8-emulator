@@ -29,4 +29,7 @@ test {
     _ = @import("icu/pin_irq.zig");
     _ = @import("sci/input.zig");
     _ = @import("usbhs/xfer/loop.zig");
+    _ = @import("rtt/multi_mcu.zig");
+    _ = @import("target_model_parity.zig");
+    _ = @import("parity_suite.zig");
 }

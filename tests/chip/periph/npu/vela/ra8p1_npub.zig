@@ -226,6 +226,27 @@ test "ra8p1 runs an NPU1 blob from external OSPI flash with SHRAM LUT and tracks
     try std.testing.expect(stats.ospi_ethos_stalls > 0);
 }
 
+const committed_conv_npub = @embedFile("fixtures/conv3x3_relu.npub");
+const committed_conv_in = @embedFile("fixtures/conv3x3_relu_in.i8");
+const committed_conv_golden = @embedFile("fixtures/conv3x3_relu_golden.i8");
+
+test "ra8p1 runs committed Conv2D 3x3 ReLU npub fixture from OSPI flash bit-exact" {
+    const stats = try runNpubOnRa8p1(
+        std.testing.allocator,
+        "conv3x3_relu",
+        committed_conv_npub,
+        committed_conv_in,
+        0xD0,
+        0x0,
+        committed_conv_golden,
+    );
+    try std.testing.expect(stats.ops > 0);
+    try std.testing.expect(stats.cycles > 0);
+    try std.testing.expect(stats.macs > 0);
+    try std.testing.expect(stats.ospi_bytes_read > 0);
+    try std.testing.expect(stats.ospi_ethos_stalls > 0);
+}
+
 fn readOptionalFile(gpa: std.mem.Allocator, dir_path: []const u8, name: []const u8) !?[]u8 {
     const full = try std.fs.path.join(gpa, &.{ dir_path, name });
     defer gpa.free(full);
@@ -235,7 +256,7 @@ fn readOptionalFile(gpa: std.mem.Allocator, dir_path: []const u8, name: []const 
     };
 }
 
-test "ra8p1 runs detector and Korean recognizer npub from OSPI flash bit-exact when staged" {
+test "ra8p1 runs optional staged detector and Korean recognizer npubs when RA8_NPUB_TEST_DIR is set" {
     var env_map = try std.testing.environ.createMap(std.testing.allocator);
     defer env_map.deinit();
     const dir = env_map.get("RA8_NPUB_TEST_DIR") orelse return;
@@ -265,11 +286,11 @@ test "ra8p1 runs detector and Korean recognizer npub from OSPI flash bit-exact w
         },
     };
     for (cases) |c| {
-        const blob = (try readOptionalFile(std.testing.allocator, dir, c.npub)) orelse return error.SkipZigTest;
+        const blob = (try readOptionalFile(std.testing.allocator, dir, c.npub)) orelse continue;
         defer std.testing.allocator.free(blob);
-        const input = (try readOptionalFile(std.testing.allocator, dir, c.input)) orelse return error.SkipZigTest;
+        const input = (try readOptionalFile(std.testing.allocator, dir, c.input)) orelse continue;
         defer std.testing.allocator.free(input);
-        const golden = (try readOptionalFile(std.testing.allocator, dir, c.golden)) orelse return error.SkipZigTest;
+        const golden = (try readOptionalFile(std.testing.allocator, dir, c.golden)) orelse continue;
         defer std.testing.allocator.free(golden);
         const stats = try runNpubOnRa8p1(std.testing.allocator, c.name, blob, input, c.in_off, c.out_off, golden);
         try std.testing.expect(stats.cycles > 0);

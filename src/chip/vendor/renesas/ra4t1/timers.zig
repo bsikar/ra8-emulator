@@ -14,7 +14,7 @@ const gpt_base = gpt.win_base;
 const gpt_channels = gpt.channel_count;
 const gpt_size = gpt.win_size;
 
-const agt_base: u32 = 0x400E_8000;
+pub const agt_base: u32 = 0x400E_8000;
 const agt_channels: usize = 2;
 const agt_size: u32 = @intCast(agt_channels * 0x100);
 

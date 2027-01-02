@@ -181,6 +181,15 @@ pub fn serialTx(self: *WebSession, channel: u8, data: []const u8) !void {
     brd.serial.feed(channel, data);
 }
 
+pub fn rttTx(self: *WebSession, channel: u8, data: []const u8) !void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    const op = &(self.opened orelse return error.NotReady);
+    const brd = op.board();
+    if (channel >= 16) return error.InvalidArgument;
+    _ = brd.trace.pushDown(channel, data);
+}
+
 test "session_inspect links cleanly" {
     try std.testing.expect(@sizeOf(WebSession) > 0);
 }

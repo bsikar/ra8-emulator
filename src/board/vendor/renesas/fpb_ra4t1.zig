@@ -225,6 +225,31 @@ test "fpb_ra4t1 attachBlocks wires bus, IDAU, ROM defaults, SCI9 TX/RX console, 
     board.bus.write(0x4008_0040, 4, (@as(u32, 1 << 7) << 16) | (1 << 7));
     try std.testing.expect(led1On(board));
 
+    // SEGGER RTT automatic discovery from RA4T1 SRAM0 (0x2000_0000) without manual found hint.
+    const rtt_cb: u32 = 0x2000_0400;
+    const rtt_up: u32 = 0x2000_0500;
+    const rtt_down: u32 = 0x2000_0580;
+    const guest = store.own();
+    try guest.write(rtt_cb, "SEGGER RTT\x00\x00\x00\x00\x00\x00");
+    try guest.writeWord(rtt_cb + 16, 1);
+    try guest.writeWord(rtt_cb + 20, 1);
+    try guest.writeWord(rtt_cb + 28, rtt_up);
+    try guest.writeWord(rtt_cb + 32, 32);
+    try guest.write(rtt_up, "ra4\n");
+    try guest.writeWord(rtt_cb + 36, 4);
+    try guest.writeWord(rtt_cb + 40, 0);
+    try guest.writeWord(rtt_cb + 52, rtt_down);
+    try guest.writeWord(rtt_cb + 56, 32);
+    try guest.writeWord(rtt_cb + 60, 0);
+    try guest.writeWord(rtt_cb + 64, 0);
+    // Previous tick backed off next_scan to 3; advance two ticks so scan fires.
+    try tick(board, guest, 100, .cpu0);
+    try tick(board, guest, 100, .cpu0);
+    try std.testing.expectEqual(@as(?u32, rtt_cb), board.trace.found);
+    try std.testing.expectEqualStrings("ra4", board.trace.line.slice());
+    try std.testing.expectEqual(@as(usize, 2), board.trace.pushDown(0, "go"));
+    try std.testing.expectEqual(@as(u32, 2), try guest.readWord(rtt_cb + 60));
+
     // Soft reset updates ra4t1.sysc.rstsr1.SWRF.
     var pending = reboot.Reboot{ .vector_base = 0 };
     board.reboot = &pending;

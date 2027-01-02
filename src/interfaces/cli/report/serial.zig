@@ -199,6 +199,21 @@ pub fn trace(board: *Board, out: Writer) !void {
             .{probe.off_ram},
         );
     }
+    if (probe.down_written != 0) {
+        try out.print(
+            "SEGGER RTT: {d} byte(s) written to down-buffer(s)\n",
+            .{probe.down_written},
+        );
+    }
+    for (1..probe.channel_drained.len) |idx| {
+        const ch: u32 = @intCast(idx);
+        const rline = probe.channelLine(ch) orelse continue;
+        if (probe.channelDrained(ch) == 0 and rline.quiet()) continue;
+        try out.print(
+            "SEGGER RTT ch{d}: {d} byte(s) drained, {d} line(s)\n",
+            .{ ch, probe.channelDrained(ch), rline.lines },
+        );
+    }
     if (probe.forgotten != 0) {
         try out.print(
             "SEGGER RTT: {d} block(s) went away mid-run and the scan was re-armed\n",

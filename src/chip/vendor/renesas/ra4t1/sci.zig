@@ -20,7 +20,7 @@ pub const ofs = sci_ch.ofs;
 
 const win_size: u32 = 0x100;
 pub const base0: u32 = 0x4011_8000;
-const base9: u32 = 0x4011_8900;
+pub const base9: u32 = 0x4011_8900;
 
 pub const events = struct {
     const sci0_rxi: u16 = ra4_events.id.sci0_rxi;
