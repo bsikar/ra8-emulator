@@ -181,7 +181,7 @@ fn readValidatedInt(payload: []const u8, at: *usize) u32 {
 
 fn existingBacking(store: *Store, base: u32, len: u32) []u8 {
     if (fixedBacking(store, base)) |bytes| return bytes;
-    return store.extra.locateMut(base, len).?.bytes;
+    return store.extra.locateRawMut(base, len).?.bytes;
 }
 
 pub fn validate(store: *const Store, payload: []const u8) Error!void {
@@ -281,13 +281,13 @@ fn backing(store: *Store, base: u32, len: u32) Error![]u8 {
         if (bytes.len != len) return Error.SizeMismatch;
         return bytes;
     }
-    if (store.extra.locate(base, len) == null) {
+    if (store.extra.locateRaw(base, len) == null) {
         store.map(base, len) catch |err| return switch (err) {
             error.OutOfMemory => Error.OutOfMemory,
             else => Error.Unbacked,
         };
     }
-    return (store.extra.locateMut(base, len) orelse return Error.Unbacked).bytes;
+    return (store.extra.locateRawMut(base, len) orelse return Error.Unbacked).bytes;
 }
 
 const LiveCounts = [machine_memory.max_regions + 1 + @as(Store, .{}).extra.windows.len]u32;

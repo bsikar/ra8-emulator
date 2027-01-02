@@ -22,6 +22,7 @@ const LocatedMut = struct { base: u32, offset: usize, bytes: []u8 };
 const Window = struct {
     base: u32,
     bytes: []u8,
+    enabled: bool = true,
 
     fn end(self: Window) u64 {
         return @as(u64, self.base) + self.bytes.len;
@@ -48,10 +49,20 @@ pub const Extra = struct {
     }
 
     /// Where a read lands: the window's base, the offset inside it and the
-    /// read-only host bytes (RA8EMU-D1).
+    /// read-only host bytes (RA8EMU-D1). Disabled windows are hidden from guest access.
     pub fn locate(self: *const Extra, address: u32, len: usize) ?Located {
+        return self.locateFiltered(address, len, false);
+    }
+
+    /// Locate a mapped window regardless of its enabled state (for snapshots and allocation checks).
+    pub fn locateRaw(self: *const Extra, address: u32, len: usize) ?Located {
+        return self.locateFiltered(address, len, true);
+    }
+
+    fn locateFiltered(self: *const Extra, address: u32, len: usize, include_disabled: bool) ?Located {
         for (self.windows) |held| {
             const window = held orelse continue;
+            if (!include_disabled and !window.enabled) continue;
             if (address < window.base or address >= window.end()) continue;
             const offset = address - window.base;
             if (len > window.bytes.len - offset) return null;
@@ -60,17 +71,41 @@ pub const Extra = struct {
         return null;
     }
 
-    /// Mutable backing bytes inside a mapped window, reserved for hooked
-    /// writers and snapshot restore (RA8EMU-D1).
+    /// Mutable backing bytes inside an enabled mapped window, reserved for hooked
+    /// writers (RA8EMU-D1).
     pub fn locateMut(self: *Extra, address: u32, len: usize) ?LocatedMut {
+        return self.locateMutFiltered(address, len, false);
+    }
+
+    /// Mutable backing bytes regardless of enabled state, reserved for snapshot restore.
+    pub fn locateRawMut(self: *Extra, address: u32, len: usize) ?LocatedMut {
+        return self.locateMutFiltered(address, len, true);
+    }
+
+    fn locateMutFiltered(self: *Extra, address: u32, len: usize, include_disabled: bool) ?LocatedMut {
         for (self.windows) |held| {
             const window = held orelse continue;
+            if (!include_disabled and !window.enabled) continue;
             if (address < window.base or address >= window.end()) continue;
             const offset = address - window.base;
             if (len > window.bytes.len - offset) return null;
             return .{ .base = window.base, .offset = offset, .bytes = window.bytes[offset..][0..len] };
         }
         return null;
+    }
+
+    /// Toggle guest visibility of the window mapped at `base` without discarding its backing bytes.
+    /// Returns true when the window exists and its enabled state changed.
+    pub fn setEnabled(self: *Extra, base: u32, enabled: bool) bool {
+        for (&self.windows) |*held| {
+            if (held.*) |*window| {
+                if (window.base != base) continue;
+                if (window.enabled == enabled) return false;
+                window.enabled = enabled;
+                return true;
+            }
+        }
+        return false;
     }
 
     /// Host bytes for `len` bytes at `address`, or null when they are not
@@ -116,4 +151,21 @@ test "a full table refuses one more window" {
         try windows.map(0x0300_0000 + @as(u32, @intCast(index)) * 0x1000, 0x1000);
     }
     try std.testing.expectError(extra.Error.Full, windows.map(0x0400_0000, 0x1000));
+}
+
+test "disabling a window hides guest access while preserving backing bytes and overlap checks" {
+    var windows: extra.Extra = .{};
+    defer windows.deinit();
+    try windows.map(0x0000_0000, 0x1000);
+    windows.locateMut(0x0000_0004, 4).?.bytes[0] = 0x5A;
+
+    try std.testing.expect(windows.setEnabled(0x0000_0000, false));
+    try std.testing.expect(!windows.setEnabled(0x0000_0000, false));
+    try std.testing.expect(windows.locate(0x0000_0004, 4) == null);
+    try std.testing.expect(windows.locateMut(0x0000_0004, 4) == null);
+    try std.testing.expectEqual(@as(u8, 0x5A), windows.locateRaw(0x0000_0004, 4).?.bytes[0]);
+    try std.testing.expectError(extra.Error.Mapped, windows.map(0x0000_0000, 0x1000));
+
+    try std.testing.expect(windows.setEnabled(0x0000_0000, true));
+    try std.testing.expectEqual(@as(u8, 0x5A), windows.locate(0x0000_0004, 4).?.bytes[0]);
 }

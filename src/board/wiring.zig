@@ -281,8 +281,12 @@ pub fn primeWindows(self: *Board, memory: Guest, windows: CoreWindows) !void {
     const part_no: u12 = @truncate((windows.identity >> 4) & 0xFFF);
     const is_m85 = part_no == cpuid.partno.cortex_m85;
     const has_l1_cache = is_m85 or part_no == cpuid.partno.cortex_m55;
-    if (has_l1_cache and self.desc().memory.resolvedPeripherals() != .ra4t1) try self.caches.prime(memory);
-    if (is_m85) try self.tcm.prime(memory);
+    const pset = self.desc().memory.resolvedPeripherals();
+    if (has_l1_cache and pset != .ra4t1) try self.caches.prime(memory);
+    if (is_m85 and (pset == .ra8_dual or pset == .ra8e1)) {
+        try self.tcm.prime(memory);
+        try self.tcm.syncBacking(memory.store);
+    }
     try windows.regions.prime(memory);
     if (windows.scs.init_vtor) |vtor| try memory.writeWord(memmap.scb.vtor, vtor);
     if (windows.systicks >= 1 and windows.scs.syst_calib != 0) {
@@ -780,11 +784,11 @@ test "RA8D2 integration: CCSIDR walk, quiesce->VSCR->restore, unsafe VSCR detect
     };
     const bus_view = cpu_bus.view();
 
-    // 1. Primed reset state: 32B CTR, 16 KiB L1 D-cache CCSIDR, MSCR = 0x3000, ITCMCR = 0x40, DTCMCR = 0x41.
+    // 1. Primed reset state: 32B CTR, 16 KiB L1 D-cache CCSIDR, MSCR = 0x3000, ITCMCR = 0x41, DTCMCR = 0x41.
     try std.testing.expectEqual(@as(u32, 32), cache_mod.geometry.lineBytes(try bus_view.readWord(memmap.cache.ctr)));
     try std.testing.expectEqual(cache_mod.geometry.ccsidr.dcache, try bus_view.readWord(memmap.cache.ccsidr));
     try std.testing.expectEqual(cache_mod.geometry.mscr.reset, try bus_view.readWord(memmap.memsysctl.mscr));
-    try std.testing.expectEqual(@as(u32, 0x40), try bus_view.readWord(memmap.memsysctl.itcmcr));
+    try std.testing.expectEqual(@as(u32, 0x41), try bus_view.readWord(memmap.memsysctl.itcmcr));
     try std.testing.expectEqual(@as(u32, 0x41), try bus_view.readWord(memmap.memsysctl.dtcmcr));
 
     // 2. Dynamic CSSELR -> CCSIDR switching and full L1 D-cache set/way walk (512 stores).
@@ -854,10 +858,20 @@ test "RA8D2 integration: CCSIDR walk, quiesce->VSCR->restore, unsafe VSCR detect
     try bus_view.write(tcm_mod.win_base + tcm_mod.off.tcmprcr, &.{tcm_mod.prcr.lock});
     try std.testing.expectEqual(@as(u32, 2), try bus_view.readWord(tcm_mod.win_base + tcm_mod.off.tcmwtcr));
 
-    // ITCM disabled -> read at 0x0 faults; enable ITCMCR.EN -> 128 KiB ITCM reads/writes cleanly.
+    // ITCM and full 128 KiB DTCM are enabled and backed out of reset on RA8D2/RA8P1.
+    try bus_view.writeWord(memmap.itcm_base, 0x1234_5678);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), try bus_view.readWord(memmap.itcm_base));
+    try bus_view.writeWord(memmap.itcm_base + 128 * 1024 - 4, 0xCAFE_BABE);
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), try bus_view.readWord(memmap.itcm_base + 128 * 1024 - 4));
+    try bus_view.writeWord(memmap.dtcm_base + 128 * 1024 - 4, 0xA55A_3CC3);
+    try std.testing.expectEqual(@as(u32, 0xA55A_3CC3), try bus_view.readWord(memmap.dtcm_base + 128 * 1024 - 4));
+
+    // Disabling ITCMCR.EN faults accesses at 0x0; re-enabling restores the preserved contents.
+    try bus_view.writeWord(memmap.memsysctl.itcmcr, 0);
+    try std.testing.expectEqual(@as(u32, 0x40), try bus_view.readWord(memmap.memsysctl.itcmcr));
     try std.testing.expectError(error.Unmapped, bus_view.readWord(memmap.itcm_base));
     try bus_view.writeWord(memmap.memsysctl.itcmcr, tcm_mod.cr.en);
     try std.testing.expectEqual(@as(u32, 0x41), try bus_view.readWord(memmap.memsysctl.itcmcr));
-    try bus_view.writeWord(memmap.itcm_base + 128 * 1024 - 4, 0xCAFE_BABE);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), try bus_view.readWord(memmap.itcm_base));
     try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), try bus_view.readWord(memmap.itcm_base + 128 * 1024 - 4));
 }

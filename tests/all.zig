@@ -41,6 +41,7 @@ test {
     _ = @import("board/board.zig");
     _ = @import("session/board/leds.zig");
     _ = @import("board/adc_elc_poeg.zig");
+    _ = @import("board/itcm_boot.zig");
     _ = @import("session/board_boundary_sleep.zig");
     _ = @import("host/worker.zig");
     _ = @import("session/board/recorded_camera.zig");

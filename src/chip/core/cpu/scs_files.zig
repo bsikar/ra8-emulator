@@ -393,11 +393,20 @@ test "scs_files mirrors CSSELR->CCSIDR, MEMSYSCTL.MSCR, and ITCMCR dynamic backi
     try scs.store(gb, memmap.memsysctl.mscr, &w);
     try std.testing.expect(!caches.activeForVoltageScaling());
 
-    // Enable ITCM via ITCMCR: SZ stays 0x8 (128 KiB) and 0x0000_0000..0x0002_0000 backs immediately.
-    try std.testing.expect(!store.backed(memmap.itcm_base, 4));
+    // ITCMCR starts enabled at 128 KiB (0x41); writing EN=1 backs 0x0000_0000..0x0002_0000,
+    // clearing EN=0 hides it (SZ stays 0x8), and re-enabling restores visibility.
+    try std.testing.expectEqual(@as(u32, 0x41), try guest.readWord(memmap.memsysctl.itcmcr));
     std.mem.writeInt(u32, &w, 0xFF01, .little);
     try scs.store(gb, memmap.memsysctl.itcmcr, &w);
     try std.testing.expectEqual(@as(u32, 0x41), try guest.readWord(memmap.memsysctl.itcmcr));
     try std.testing.expect(store.backed(memmap.itcm_base, 4));
     try std.testing.expect(store.backed(memmap.itcm_base + 128 * 1024 - 4, 4));
+    std.mem.writeInt(u32, &w, 0xFF00, .little);
+    try scs.store(gb, memmap.memsysctl.itcmcr, &w);
+    try std.testing.expectEqual(@as(u32, 0x40), try guest.readWord(memmap.memsysctl.itcmcr));
+    try std.testing.expect(!store.backed(memmap.itcm_base, 4));
+    std.mem.writeInt(u32, &w, 0xFF01, .little);
+    try scs.store(gb, memmap.memsysctl.itcmcr, &w);
+    try std.testing.expectEqual(@as(u32, 0x41), try guest.readWord(memmap.memsysctl.itcmcr));
+    try std.testing.expect(store.backed(memmap.itcm_base, 4));
 }
