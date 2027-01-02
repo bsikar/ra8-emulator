@@ -47,16 +47,21 @@ const std = @import("std");
 
 const periph = @import("registry.zig");
 
-/// Window geometry: the CPU_CTRL Secure base and the three registers used to
-/// release CPU1. The span reaches the end of ACTCSR and no further.
+/// Window geometry: the CPU_CTRL Secure base covering CPU0/CPU1 wait,
+/// activation, initial VTOR, and function lock control registers (HUM Ch 2.9.1).
 pub const win_base: u32 = 0x4000_F000;
-pub const win_span: u32 = 0x66;
+pub const win_span: u32 = 0x508;
 
-/// Register offsets from `win_base` (ra8_dual_core_off_t).
+/// Register offsets from `win_base` (R_CPU_CTRL, HUM Ch 2.9.1).
 pub const regs = struct {
     pub const initvtor: u32 = 0x044;
-    const waitcr: u32 = 0x054;
+    pub const cpu0_waitcr: u32 = 0x050;
+    pub const waitcr: u32 = 0x054;
     pub const actcsr: u32 = 0x064;
+    pub const cpu0_lockcr: u32 = 0x400;
+    pub const cpu1_lockcr: u32 = 0x404;
+    pub const cpu0_lockcrns: u32 = 0x500;
+    pub const cpu1_lockcrns: u32 = 0x504;
 };
 
 /// The key ACTCSR demands, already in place in its byte, and the byte it
@@ -66,19 +71,33 @@ pub const key = struct {
     pub const mask: u32 = 0xFF00;
 };
 
-/// The bits the two control registers carry (ra8_dual_core_bit_t).
+/// The bits and masks the CPU_CTRL registers carry (HUM Ch 2.9.1).
 pub const bits = struct {
     pub const actreq: u32 = 1 << 0;
     pub const act: u32 = 1 << 7;
-    const cpuwait: u32 = 1 << 0;
+    pub const cpuwait: u32 = 1 << 0;
+    /// Armv8-M vector table base alignment: bits [6:0] are RES0 (128-byte aligned).
+    pub const initvtor_mask: u32 = 0xFFFF_FF80;
+    /// CPU0LOCKCR / CPU1LOCKCR: bits [5:0] (LCKSVTAIR..LCKDCAIC).
+    pub const lockcr_mask: u32 = 0x3F;
+    /// CPU0LOCKCRNS / CPU1LOCKCRNS: bits [1:0] (LCKNSVTOR, LCKNSMPU).
+    pub const lockcrns_mask: u32 = 0x03;
 };
 
 /// The release handshake, and what the run did with it.
 pub const CpuCtrl = struct {
-    /// CPU1INITVTOR, retained as written: the vector table CPU1 would latch.
+    /// CPU1INITVTOR, masked to 128-byte alignment: the vector table CPU1 latches.
     initvtor: u32 = 0,
     /// CPU1WAITCR, only CPUWAIT is a bit of this register.
     waitcr: u32 = 0,
+    /// CPU0WAITCR, bit 0 CPUWAIT.
+    cpu0_waitcr: u32 = 0,
+    /// CPU0LOCKCR / CPU1LOCKCR secure function lock bits [5:0].
+    cpu0_lockcr: u8 = 0,
+    cpu1_lockcr: u8 = 0,
+    /// CPU0LOCKCRNS / CPU1LOCKCRNS non-secure function lock bits [1:0].
+    cpu0_lockcrns: u8 = 0,
+    cpu1_lockcrns: u8 = 0,
     /// ACTCSR.ACTREQ, as last requested by a store that carried the key.
     actreq: bool = false,
     /// ACTCSR.ACT, raised by an accepted request and sticky thereafter.
@@ -102,14 +121,28 @@ pub const CpuCtrl = struct {
     pub fn reset(self: *CpuCtrl) void {
         self.initvtor = 0;
         self.waitcr = 0;
+        self.cpu0_waitcr = 0;
+        self.cpu0_lockcr = 0;
+        self.cpu1_lockcr = 0;
+        self.cpu0_lockcrns = 0;
+        self.cpu1_lockcrns = 0;
         self.actreq = false;
         self.act = false;
     }
 
+    /// True once CPU1 has been activated via keyed ACTCSR.ACTREQ (sticky until reset).
+    pub fn activated(self: *const CpuCtrl) bool {
+        return self.act;
+    }
+
+    /// True while CPU1WAITCR.CPUWAIT stalls CPU1 fetch/execution.
+    pub fn waitStalled(self: *const CpuCtrl) bool {
+        return self.waitcr & bits.cpuwait != 0;
+    }
+
     /// The truth table ra8_cpu1_is_running walks: activated, and not stalled.
     pub fn running(self: *const CpuCtrl) bool {
-        if (!self.act) return false;
-        return self.waitcr & bits.cpuwait == 0;
+        return self.activated() and !self.waitStalled();
     }
 
     /// What a load of ACTCSR sees: the request and the active bit, never the
@@ -137,8 +170,13 @@ pub const CpuCtrl = struct {
         _ = width;
         return switch (address -% win_base) {
             regs.initvtor => self.initvtor,
+            regs.cpu0_waitcr => self.cpu0_waitcr,
             regs.waitcr => self.waitcr,
             regs.actcsr => self.status(),
+            regs.cpu0_lockcr => self.cpu0_lockcr,
+            regs.cpu1_lockcr => self.cpu1_lockcr,
+            regs.cpu0_lockcrns => self.cpu0_lockcrns,
+            regs.cpu1_lockcrns => self.cpu1_lockcrns,
             else => 0,
         };
     }
@@ -146,9 +184,14 @@ pub const CpuCtrl = struct {
     pub fn write(self: *CpuCtrl, address: u32, width: u3, value: u32) void {
         _ = width;
         switch (address -% win_base) {
-            regs.initvtor => self.initvtor = value,
+            regs.initvtor => self.initvtor = value & bits.initvtor_mask,
+            regs.cpu0_waitcr => self.cpu0_waitcr = value & bits.cpuwait,
             regs.waitcr => self.waitcr = value & bits.cpuwait,
             regs.actcsr => self.request(value),
+            regs.cpu0_lockcr => self.cpu0_lockcr = @truncate(value & bits.lockcr_mask),
+            regs.cpu1_lockcr => self.cpu1_lockcr = @truncate(value & bits.lockcr_mask),
+            regs.cpu0_lockcrns => self.cpu0_lockcrns = @truncate(value & bits.lockcrns_mask),
+            regs.cpu1_lockcrns => self.cpu1_lockcrns = @truncate(value & bits.lockcrns_mask),
             else => {},
         }
     }
@@ -292,4 +335,62 @@ test "writing WAITCR makes CpuCtrl non-quiet and counters saturate" {
     unit.write(at(cpu_ctrl.regs.actcsr), 2, cpu_ctrl.key.value | cpu_ctrl.bits.actreq);
     try std.testing.expectEqual(std.math.maxInt(u32), unit.refused);
     try std.testing.expectEqual(std.math.maxInt(u32), unit.accepted);
+}
+
+test "CPU1INITVTOR masks low 7 bits to 128-byte alignment" {
+    var unit = cpu_ctrl.CpuCtrl{};
+    unit.write(at(cpu_ctrl.regs.initvtor), 4, 0x0203_00FF);
+    try std.testing.expectEqual(@as(u32, 0x0203_0080), unit.read(at(cpu_ctrl.regs.initvtor), 4));
+    try std.testing.expectEqual(@as(u32, 0x0203_0080), unit.initvtor);
+}
+
+test "CPU0WAITCR and CPU0/1 LOCKCR registers mask reserved bits and clear on reset" {
+    var unit = cpu_ctrl.CpuCtrl{};
+    const b = unit.block();
+    try std.testing.expect(b.covers(at(cpu_ctrl.regs.cpu0_waitcr)));
+    try std.testing.expect(b.covers(at(cpu_ctrl.regs.cpu0_lockcr)));
+    try std.testing.expect(b.covers(at(cpu_ctrl.regs.cpu1_lockcr)));
+    try std.testing.expect(b.covers(at(cpu_ctrl.regs.cpu0_lockcrns)));
+    try std.testing.expect(b.covers(at(cpu_ctrl.regs.cpu1_lockcrns)));
+
+    unit.write(at(cpu_ctrl.regs.cpu0_waitcr), 1, 0xFF);
+    unit.write(at(cpu_ctrl.regs.cpu0_lockcr), 1, 0xFF);
+    unit.write(at(cpu_ctrl.regs.cpu1_lockcr), 1, 0xAA);
+    unit.write(at(cpu_ctrl.regs.cpu0_lockcrns), 1, 0xFF);
+    unit.write(at(cpu_ctrl.regs.cpu1_lockcrns), 1, 0xFD);
+
+    try std.testing.expectEqual(@as(u32, 1), unit.read(at(cpu_ctrl.regs.cpu0_waitcr), 1));
+    try std.testing.expectEqual(@as(u32, 0x3F), unit.read(at(cpu_ctrl.regs.cpu0_lockcr), 1));
+    try std.testing.expectEqual(@as(u32, 0x2A), unit.read(at(cpu_ctrl.regs.cpu1_lockcr), 1));
+    try std.testing.expectEqual(@as(u32, 0x03), unit.read(at(cpu_ctrl.regs.cpu0_lockcrns), 1));
+    try std.testing.expectEqual(@as(u32, 0x01), unit.read(at(cpu_ctrl.regs.cpu1_lockcrns), 1));
+
+    unit.reset();
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at(cpu_ctrl.regs.cpu0_waitcr), 1));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at(cpu_ctrl.regs.cpu0_lockcr), 1));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at(cpu_ctrl.regs.cpu1_lockcr), 1));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at(cpu_ctrl.regs.cpu0_lockcrns), 1));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at(cpu_ctrl.regs.cpu1_lockcrns), 1));
+}
+
+test "activated and waitStalled track release, halt, and resume independently" {
+    var unit = cpu_ctrl.CpuCtrl{};
+    try std.testing.expect(!unit.activated());
+    try std.testing.expect(!unit.waitStalled());
+    try std.testing.expect(!unit.running());
+
+    unit.write(at(cpu_ctrl.regs.actcsr), 2, cpu_ctrl.key.value | cpu_ctrl.bits.actreq);
+    try std.testing.expect(unit.activated());
+    try std.testing.expect(!unit.waitStalled());
+    try std.testing.expect(unit.running());
+
+    unit.write(at(cpu_ctrl.regs.waitcr), 1, cpu_ctrl.bits.cpuwait);
+    try std.testing.expect(unit.activated());
+    try std.testing.expect(unit.waitStalled());
+    try std.testing.expect(!unit.running());
+
+    unit.write(at(cpu_ctrl.regs.waitcr), 1, 0);
+    try std.testing.expect(unit.activated());
+    try std.testing.expect(!unit.waitStalled());
+    try std.testing.expect(unit.running());
 }

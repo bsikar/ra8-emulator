@@ -140,6 +140,7 @@ pub fn attachSharedPeripherals(self: *Board, memory: Guest) !void {
 }
 
 fn attachRa8Blocks(self: *Board, memory: Guest) !void {
+    if (self.desc().part == .ra8p1) self.modules.resetRa8p1();
     try attachGate(self);
     try self.bus.add(self.pins.block());
     try self.bus.add(self.pinfunc.block());
@@ -539,6 +540,42 @@ test "Board irq_override routes raise, tick repend, and reset latch clear on bar
     board.requestReset(.software);
     try std.testing.expect(!board.irqSource(.cpu0).asserted(12));
     try std.testing.expect(pending_reboot.requested);
+}
+
+test "RA8D2 and RA8P1 boards initialize silicon MSTPCRA defaults and gate RA8P1 NPU on MSTPA16" {
+    const npu = @import("ra8_chip").periph.npu;
+
+    // RA8D2: MSTPCRA = 0xFF3F_FFF0 (SRAM0..3 + DMAC0/DTC0 + DMAC1/DTC1 active).
+    {
+        var store = try Store.init(null);
+        defer store.deinit();
+        var board = Board.init(std.testing.allocator);
+        defer board.deinit();
+        board.part = .ra8d2;
+        try attachBlocks(&board, .{ .store = &store });
+        try std.testing.expectEqual(@as(u32, 0xFF3F_FFF0), board.bus.read(mstp.win_base, 4));
+    }
+
+    // RA8P1: MSTPCRA = 0xFF3F_FFFC and NPU (0x4014_0000) gated by MSTPA16.
+    {
+        var store = try Store.initFor(null, @import("ra8_chip").core.machine.catalog.ra8p1.memory);
+        defer store.deinit();
+        var board = Board.init(std.testing.allocator);
+        defer board.deinit();
+        board.machine = &@import("ra8_chip").core.machine.catalog.ra8p1;
+        try attachBlocks(&board, .{ .store = &store });
+
+        try std.testing.expectEqual(@as(u32, 0xFF3F_FFFC), board.bus.read(mstp.win_base, 4));
+        // NPU reads zero while MSTPA16 == 1.
+        try std.testing.expectEqual(@as(u32, 0), board.bus.read(npu.win_base + npu.off.id, 4));
+        try std.testing.expectEqual(@as(u32, 1), board.modules.gated_reads);
+        try std.testing.expectEqualStrings("NPU", board.modules.last_gated);
+
+        // Ungate MSTPA16 and verify NPU answers with its identity register.
+        board.bus.write(mstp.win_base, 4, mstp.reset_a_ra8p1 & ~(@as(u32, 1) << 16));
+        try std.testing.expectEqual(npu.identity, board.bus.read(npu.win_base + npu.off.id, 4));
+        try std.testing.expectEqual(@as(u32, 1), board.modules.gated_reads);
+    }
 }
 
 test "the SDHI1 window is on the bus and reaches the card" {

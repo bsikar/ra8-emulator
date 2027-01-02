@@ -109,7 +109,7 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.low_power, .{"protection"});
     h.autoExcept(board.gpt_clock, .{"modules"});
     h.autoExcept(board.octa, .{"clocks"});
-    h.autoExcept(board.modules, .{ "attribution", "bus", "octa", "last_gated", "dropped", "ra8e1" });
+    h.autoExcept(board.modules, .{ "attribution", "bus", "octa", "last_gated", "dropped", "ra8e1", "ra8p1" });
     h.autoExcept(board.transfer_attribution, .{"protection"});
     h.autoExcept(board.chip_attribution, .{"protection"});
     h.autoExcept(board.idau, .{ "custom", "sram", "banks" });

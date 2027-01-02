@@ -38,7 +38,7 @@ const parts = [_]Part{
     .{ .name = "standby_cancel" },
     .{ .name = "gpt_clock", .skip = &.{"modules"} },
     .{ .name = "octa", .skip = &.{"clocks"} },
-    .{ .name = "modules", .skip = &.{ "attribution", "bus", "octa", "last_gated", "dropped", "ra8e1" } },
+    .{ .name = "modules", .skip = &.{ "attribution", "bus", "octa", "last_gated", "dropped", "ra8e1", "ra8p1" } },
 };
 
 pub fn save(board: anytype, writer: anytype) !void {

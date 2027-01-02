@@ -81,9 +81,11 @@ pub const Driver = struct {
             .clears = &units.clears,
         }, image);
         self.ns_timebase.words.present = desc.systicks >= 2;
+        const initial_held = wiring.initial_hold and !wiring.releaseRunning();
         units.state = .{
             .written = seeded.written,
-            .held = wiring.initial_hold and !wiring.releaseRunning(),
+            .held = initial_held,
+            .wait_stalled = !initial_held and wiring.releaseWaitStalled(),
             .vector_base = seeded.vector_base,
             .interrupts = .{
                 .vector_base = seeded.vector_base,
@@ -130,7 +132,7 @@ pub const Driver = struct {
     }
 
     fn held(self: *Driver) bool {
-        return self.second.state.heldInReset(self.core.memory);
+        return self.second.state.paused(self.core.memory);
     }
 
     /// CPU1's turn for one CPU0 round of `round` instructions. A core that
