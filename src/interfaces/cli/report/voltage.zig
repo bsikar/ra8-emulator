@@ -23,6 +23,12 @@ fn range(board: *const Board, out: anytype) !void {
     if (unit.flag_writes != 0) {
         try out.print("core voltage: {d} store(s) named VSCMTSF, which only hardware sets\n", .{unit.flag_writes});
     }
+    if (unit.cache_hazards != 0) {
+        try out.print(
+            "core voltage: CACHE-ACTIVE HAZARD, {d} VSCR transition(s) while L1 cache or MSCR active gate was set\n",
+            .{unit.cache_hazards},
+        );
+    }
 }
 
 /// A PLL select with the high-voltage range still in force is the brown-out

@@ -78,6 +78,7 @@ const ssie = @import("ra8_chip").periph.ssie;
 const subclock = @import("ra8_chip").periph.subclock;
 const switches = @import("switches.zig");
 const sysclk = @import("ra8_chip").periph.sysclk;
+const tcm = @import("ra8_chip").periph.tcm;
 const ulpt = @import("ra8_chip").periph.ulpt;
 const voltage_hazard = @import("ra8_chip").periph.voltage_hazard;
 const vscr = @import("ra8_chip").periph.vscr;
@@ -158,6 +159,7 @@ pub fn build(allocator: std.mem.Allocator) Board {
         .control = scb.Scb.init(),
         .clears = fault_clear.Clears.init(),
         .caches = cache.Cache.init(),
+        .tcm = tcm.Tcm.init(),
         .regions = mpu.Mpu.init(),
         .regions_ns = mpu.Mpu.init(),
         .guard = mpu_guard.Guard.init(),
@@ -177,7 +179,11 @@ pub fn seed(self: *Board, memory: Guest) void {
     self.oscillators = oscsf.Oscillators.init(&self.protection);
     self.subclk = subclock.Unit.init(&self.protection);
     self.loco = subclock.loco.Unit.init(&self.protection);
-    self.voltage = vscr.Unit.init(&self.protection);
+    self.voltage = vscr.Unit.initWithCaches(&self.protection, &self.caches);
+    self.tcm = if (self.desc().memory.resolvedPeripherals() == .ra8e1)
+        tcm.Tcm.initWithConfig(.{ .itcm_bytes = 16 * 1024, .dtcm_bytes = 16 * 1024, .itcm_reset_enabled = true, .dtcm_reset_enabled = true })
+    else
+        tcm.Tcm.init();
     self.brownout = voltage_hazard.Watch.init(&self.voltage);
     self.tree = sysclk.Tree.init(&self.protection, &self.oscillators, &self.brownout);
     self.branches = ckcr.Ckcr.init(&self.protection);

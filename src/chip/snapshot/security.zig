@@ -39,6 +39,7 @@ const parts = [_]Part{
     .{ .name = "control" },
     .{ .name = "clears" },
     .{ .name = "caches" },
+    .{ .name = "tcm" },
     .{ .name = "fcache", .skip = &.{"protection"} },
     .{ .name = "regions" },
     .{ .name = "regions_ns" },
@@ -151,6 +152,7 @@ const Stand = struct {
     control: p.scb.Scb,
     clears: p.fault.status.clear.Clears,
     caches: p.cache.Cache,
+    tcm: p.tcm.Tcm,
     fcache: fcache.Fcache,
     regions: p.mpu.Mpu,
     regions_ns: p.mpu.Mpu,
@@ -171,6 +173,7 @@ fn fresh(live: *Live, ra8p1: bool) Stand {
         .control = p.scb.Scb.init(),
         .clears = p.fault.status.clear.Clears.init(),
         .caches = p.cache.Cache.init(),
+        .tcm = p.tcm.Tcm.init(),
         .fcache = fcache.Fcache.init(&live.protection),
         .regions = p.mpu.Mpu.init(),
         .regions_ns = p.mpu.Mpu.init(),
@@ -198,6 +201,8 @@ fn busy() Stand {
     board.clears.hfsr.dirty = true;
     board.caches.selected = 1;
     board.caches.enables = 5;
+    board.tcm.wtcr = 2;
+    board.tcm.sar = 0x3;
     board.fcache.flwt = 2;
     board.fcache.fcachee = 1;
     board.fcache.stores = 3;

@@ -100,6 +100,7 @@ const sram = @import("ra8_chip").periph.sram;
 const ssie = @import("ra8_chip").periph.ssie;
 const subclock = @import("ra8_chip").periph.subclock;
 const sysclk = @import("ra8_chip").periph.sysclk;
+const tcm = @import("ra8_chip").periph.tcm;
 const Tick = @import("ra8_chip").core.tick.Tick;
 const ulpt = @import("ra8_chip").periph.ulpt;
 const usb = @import("usb/usb.zig");
@@ -348,6 +349,8 @@ pub const Board = struct {
     /// of CTR before every by-address maintenance call, and the maintenance
     /// it then asks for. Primed and polled like AIRCR beside it.
     caches: cache.Cache,
+    /// TCM controller (`0x4001_C800`) and Cortex-M85 ITCMCR/DTCMCR state.
+    tcm: tcm.Tcm,
     /// The MPU window, beside the cache one and primed the same way: TYPE is
     /// hardwired, so nothing would have put the region count there.
     regions: mpu.Mpu,

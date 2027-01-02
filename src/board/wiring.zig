@@ -119,13 +119,14 @@ pub fn attachSharedPeripherals(self: *Board, memory: Guest) !void {
     self.dma.memory = memory.asInitiator(.dmac);
     memory.store.sram_ecc = self.ecc.memoryHook();
     inline for (.{
-        self.checksum.block(),    self.dataops.block(),      self.accuracy.block(),
-        self.comparators.block(), self.analog.block(),       self.shutoff.block(),
-        self.spi.block(),         self.ecc.block(),          self.audio.block(),
-        self.clock.block(),       self.can.block(0),         self.can.block(1),
-        self.lowpower.block(),    self.interval.block(),     boundary.linksBlock(self),
-        self.dma_module.block(),  self.dma.block(),          self.watchdog.block(),
-        self.heartbeat.block(),   self.causes.statusBlock(), self.causes.causeBlock(),
+        self.checksum.block(),     self.dataops.block(),    self.accuracy.block(),
+        self.comparators.block(),  self.analog.block(),     self.shutoff.block(),
+        self.spi.block(),          self.ecc.block(),        self.tcm.block(),
+        self.audio.block(),        self.clock.block(),      self.can.block(0),
+        self.can.block(1),         self.lowpower.block(),   self.interval.block(),
+        boundary.linksBlock(self), self.dma_module.block(), self.dma.block(),
+        self.watchdog.block(),     self.heartbeat.block(),  self.causes.statusBlock(),
+        self.causes.causeBlock(),
     }) |b| {
         try self.bus.add(b);
     }
@@ -273,7 +274,11 @@ pub fn primeWindows(self: *Board, memory: Guest, windows: CoreWindows) !void {
     try memory.writeWord(dwt.base, dwt.ctrlValue(numcomp));
     try memory.writeWord(fpb.base, fpb.ctrlReset(windows.scs.fpb_code));
     try windows.control.prime(memory);
-    if (self.desc().memory.resolvedPeripherals() != .ra4t1) try self.caches.prime(memory);
+    const part_no: u12 = @truncate((windows.identity >> 4) & 0xFFF);
+    const is_m85 = part_no == cpuid.partno.cortex_m85;
+    const has_l1_cache = is_m85 or part_no == cpuid.partno.cortex_m55;
+    if (has_l1_cache and self.desc().memory.resolvedPeripherals() != .ra4t1) try self.caches.prime(memory);
+    if (is_m85) try self.tcm.prime(memory);
     try windows.regions.prime(memory);
     if (windows.scs.init_vtor) |vtor| try memory.writeWord(memmap.scb.vtor, vtor);
     if (windows.systicks >= 1 and windows.scs.syst_calib != 0) {
@@ -363,7 +368,7 @@ fn attachProtectedClocks(self: *Board, dual_only: bool) !void {
     // The core voltage range is step 2 of the same protected bring-up, and it
     // has to exist before the tree: the tree tells the brown-out watch about
     // every clock select, and the watch reads this range live.
-    self.voltage = vscr.Unit.init(&self.protection);
+    self.voltage = vscr.Unit.initWithCaches(&self.protection, &self.caches);
     try self.bus.add(self.voltage.block());
     self.brownout = voltage_hazard.Watch.init(&self.voltage);
     self.tree = sysclk.Tree.init(&self.protection, &self.oscillators, &self.brownout);
@@ -710,4 +715,109 @@ fn testAttachedBlocks(which: Part) !usize {
     board.part = which;
     try attachBlocks(&board, .{ .store = &store });
     return board.bus.count;
+}
+
+test "RA8D2 integration: CCSIDR walk, quiesce->VSCR->restore, unsafe VSCR detection, and TCM controller" {
+    const cache_mod = @import("ra8_chip").periph.cache;
+    const prcr_mod = @import("ra8_chip").periph.prcr;
+    const tcm_mod = @import("ra8_chip").periph.tcm;
+
+    var store = try Store.init(null);
+    defer store.deinit();
+    const memory: Guest = .{ .store = &store };
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    try attachBlocks(&board, memory);
+    try primeWindows(&board, memory, cpu0Windows(&board));
+
+    var cpu_bus: BoardBus = .{
+        .memory = .{ .store = .{ .store = &store } },
+        .periph = &board.bus,
+        .scs = .{
+            .caches = &board.caches,
+            .tcm = &board.tcm,
+        },
+    };
+    const bus_view = cpu_bus.view();
+
+    // 1. Primed reset state: 32B CTR, 16 KiB L1 D-cache CCSIDR, MSCR = 0x3000, ITCMCR = 0x40, DTCMCR = 0x41.
+    try std.testing.expectEqual(@as(u32, 32), cache_mod.geometry.lineBytes(try bus_view.readWord(memmap.cache.ctr)));
+    try std.testing.expectEqual(cache_mod.geometry.ccsidr.dcache, try bus_view.readWord(memmap.cache.ccsidr));
+    try std.testing.expectEqual(cache_mod.geometry.mscr.reset, try bus_view.readWord(memmap.memsysctl.mscr));
+    try std.testing.expectEqual(@as(u32, 0x40), try bus_view.readWord(memmap.memsysctl.itcmcr));
+    try std.testing.expectEqual(@as(u32, 0x41), try bus_view.readWord(memmap.memsysctl.dtcmcr));
+
+    // 2. Dynamic CSSELR -> CCSIDR switching and full L1 D-cache set/way walk (512 stores).
+    try bus_view.writeWord(memmap.cache.csselr, cache_mod.geometry.csselr.icache_l1);
+    try std.testing.expectEqual(cache_mod.geometry.ccsidr.icache, try bus_view.readWord(memmap.cache.ccsidr));
+    try bus_view.writeWord(memmap.cache.csselr, cache_mod.geometry.csselr.dcache_l1);
+    const id = try bus_view.readWord(memmap.cache.ccsidr);
+    try std.testing.expectEqual(cache_mod.geometry.ccsidr.dcache, id);
+    const line_shift: u5 = @intCast((id & 0x7) + 4);
+    const max_way: u32 = (id >> 3) & 0x3FF;
+    const way_shift: u5 = @intCast(@clz(max_way));
+    var sets_rem: u32 = (id >> 13) & 0x7FFF;
+    var walk_stores: u32 = 0;
+    while (true) {
+        var ways_rem: u32 = max_way;
+        while (true) {
+            try bus_view.writeWord(memmap.cache.dcisw, (sets_rem << line_shift) | (ways_rem << way_shift));
+            walk_stores += 1;
+            if (ways_rem == 0) break;
+            ways_rem -= 1;
+        }
+        if (sets_rem == 0) break;
+        sets_rem -= 1;
+    }
+    try std.testing.expectEqual(@as(u32, 512), walk_stores);
+
+    // Enable both L1 caches.
+    try bus_view.writeWord(memmap.scb.ccr, cache_mod.geometry.ccr.both);
+    try std.testing.expect(board.caches.icacheOn());
+    try std.testing.expect(board.caches.dcacheOn());
+
+    // Unlock PRCR.PRC0 for VSCR.
+    var unlock_bytes: [2]u8 = undefined;
+    std.mem.writeInt(u16, &unlock_bytes, prcr_mod.unlockWord(vscr.guard), .little);
+    try bus_view.write(prcr_mod.win_base, &unlock_bytes);
+
+    // 3. Safe sequence: quiesceForVoltageScaling -> VSCR -> poll VSCMTSF -> restoreAfterVoltageScaling.
+    board.voltage.strict_cache_hazard = true;
+    const saved_mscr = (try bus_view.readWord(memmap.memsysctl.mscr)) & cache_mod.geometry.mscr.cache_active_mask;
+    try bus_view.writeWord(memmap.scb.ccr, 0);
+    try bus_view.writeWord(memmap.cache.dccisw, 0);
+    try bus_view.writeWord(memmap.cache.iciallu, 0);
+    try bus_view.writeWord(memmap.memsysctl.mscr, (try bus_view.readWord(memmap.memsysctl.mscr)) & ~cache_mod.geometry.mscr.cache_active_mask);
+
+    try bus_view.writeWord(vscr.win_base, vscr.bit.vscm);
+    try std.testing.expectEqual(vscr.bit.vscm | vscr.bit.vscmtsf, try bus_view.readWord(vscr.win_base));
+    try std.testing.expectEqual(vscr.bit.vscm, try bus_view.readWord(vscr.win_base));
+    try std.testing.expectEqual(@as(u32, 0), board.voltage.cache_hazards);
+    try std.testing.expectEqual(@as(u32, 0), board.brownout.cacheHazards());
+
+    // Restore MSCR active gates and L1 caches.
+    try bus_view.writeWord(memmap.memsysctl.mscr, (try bus_view.readWord(memmap.memsysctl.mscr)) | saved_mscr);
+    try bus_view.writeWord(memmap.scb.ccr, cache_mod.geometry.ccr.both);
+
+    // 4. Unsafe VSCR write while caches/MSCR are active faults in strict mode and increments hazard counter.
+    try std.testing.expectError(error.Unmapped, bus_view.writeWord(vscr.win_base, 0));
+    try std.testing.expectEqual(@as(u32, 1), board.voltage.cache_hazards);
+    try std.testing.expectEqual(@as(u32, 1), board.brownout.cacheHazards());
+    try std.testing.expectEqual(cache_mod.geometry.ccr.both, board.voltage.last_hazard_ccr);
+    try std.testing.expectEqual(cache_mod.geometry.mscr.cache_active_mask, board.voltage.last_hazard_mscr);
+
+    // 5. TCM controller (0x4001_C800) key 0x78 protection + ITCMCR 128 KiB backing.
+    try bus_view.write(tcm_mod.win_base + tcm_mod.off.tcmwtcr, &.{2});
+    try std.testing.expectEqual(@as(u32, 0), try bus_view.readWord(tcm_mod.win_base + tcm_mod.off.tcmwtcr));
+    try bus_view.write(tcm_mod.win_base + tcm_mod.off.tcmprcr, &.{tcm_mod.prcr.unlock});
+    try bus_view.write(tcm_mod.win_base + tcm_mod.off.tcmwtcr, &.{2});
+    try bus_view.write(tcm_mod.win_base + tcm_mod.off.tcmprcr, &.{tcm_mod.prcr.lock});
+    try std.testing.expectEqual(@as(u32, 2), try bus_view.readWord(tcm_mod.win_base + tcm_mod.off.tcmwtcr));
+
+    // ITCM disabled -> read at 0x0 faults; enable ITCMCR.EN -> 128 KiB ITCM reads/writes cleanly.
+    try std.testing.expectError(error.Unmapped, bus_view.readWord(memmap.itcm_base));
+    try bus_view.writeWord(memmap.memsysctl.itcmcr, tcm_mod.cr.en);
+    try std.testing.expectEqual(@as(u32, 0x41), try bus_view.readWord(memmap.memsysctl.itcmcr));
+    try bus_view.writeWord(memmap.itcm_base + 128 * 1024 - 4, 0xCAFE_BABE);
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), try bus_view.readWord(memmap.itcm_base + 128 * 1024 - 4));
 }

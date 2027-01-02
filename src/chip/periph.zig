@@ -84,6 +84,7 @@ pub const subclock = @import("periph/subclock.zig");
 pub const syrstmsk = @import("periph/syrstmsk.zig");
 pub const sysclk = @import("periph/sysclk/sysclk.zig");
 pub const systick_arm = @import("periph/systick_arm.zig");
+pub const tcm = @import("periph/tcm.zig");
 pub const vin = @import("periph/vin/vin.zig");
 pub const voltage_hazard = @import("periph/voltage_hazard.zig");
 pub const vreg = @import("periph/vreg.zig");
@@ -204,6 +205,7 @@ test {
     _ = syrstmsk;
     _ = sysclk;
     _ = systick_arm;
+    _ = tcm;
     _ = timebase;
     _ = ulpt;
     _ = usbfs;
