@@ -107,6 +107,18 @@ fn busy() !test_Mram {
     unit.stream.len = 4;
     unit.locked = true;
     unit.programs = 3;
+    unit.code.mrcpc0 = true;
+    unit.code.mrcpc1 = true;
+    unit.code.mrcbprot0 = false;
+    unit.code.mrcbprot1 = false;
+    unit.code.mrcpaeint = 0x80;
+    unit.code.mrcps_errors = 0x01;
+    unit.code.buf_pending = true;
+    unit.code.mrcpea = 0x0200_1234;
+    unit.code.keyless = 2;
+    unit.code.narrow_writes = 1;
+    unit.code.flushes = 4;
+    unit.code.blocked_writes = 5;
     return unit;
 }
 
@@ -134,6 +146,18 @@ test "the unit reads back into a fresh one with its cells" {
     try std.testing.expectEqual(@as(u64, 0b111), fresh.counters.sec);
     try std.testing.expectEqual(@as(u32, 4), fresh.otp.live());
     try std.testing.expectEqual(@as(u8, 0x34), fresh.otp.byte(cell + 1));
+    try std.testing.expect(fresh.code.mrcpc0);
+    try std.testing.expect(fresh.code.mrcpc1);
+    try std.testing.expect(!fresh.code.mrcbprot0);
+    try std.testing.expect(!fresh.code.mrcbprot1);
+    try std.testing.expectEqual(@as(u8, 0x80), fresh.code.mrcpaeint);
+    try std.testing.expectEqual(@as(u8, 0x01), fresh.code.mrcps_errors);
+    try std.testing.expect(fresh.code.buf_pending);
+    try std.testing.expectEqual(@as(u32, 0x0200_1234), fresh.code.mrcpea);
+    try std.testing.expectEqual(@as(u32, 2), fresh.code.keyless);
+    try std.testing.expectEqual(@as(u32, 1), fresh.code.narrow_writes);
+    try std.testing.expectEqual(@as(u32, 4), fresh.code.flushes);
+    try std.testing.expectEqual(@as(u32, 5), fresh.code.blocked_writes);
     var again = std.Io.Writer.Allocating.init(test_allocator);
     defer again.deinit();
     try half.write(&again.writer, &fresh);

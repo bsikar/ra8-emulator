@@ -21,9 +21,9 @@
 //! file they fell to the sparse register file and every flash-using image
 //! reported five unmodelled registers (ra8_ftl_demo, ota_ab_orchestration).
 //!
-//! THE KEYED CONTROLS keep only their enable bit. A store whose high byte is
-//! not the key is dropped and counted, the same cut mrms.zig's frequency
-//! latches take; the key is never read back.
+//! THE KEYED CONTROLS require a 16-bit or 32-bit store starting at byte 0 with
+//! KEY[15:8] matching the register key, and keep only their enable bit. Narrow
+//! or wrong-key writes are dropped and counted; the key is never read back.
 //!
 //! NO MRAM ECC ERROR IS EVER RAISED, because this model has no bit cells to
 //! flip. So the status registers hold zero, a store can only clear bits
@@ -32,6 +32,7 @@
 //! register here starts at zero.
 const std = @import("std");
 
+const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 
 const chip_root = @import("../../root.zig");
@@ -74,13 +75,21 @@ const Keyed = struct {
     value: u32 = 0,
     latched: u32 = 0,
     refused: u32 = 0,
+    narrow_writes: u32 = 0,
 
-    pub fn store(self: *Keyed, written: u32) void {
-        if ((written >> 8) & 0xFF != self.key) {
+    pub fn store(self: *Keyed, byte: u32, width: u3, written: u32) void {
+        if (byte >= 2) return;
+        if (byte != 0 or width < 2) {
+            self.narrow_writes +%= 1;
             self.refused +%= 1;
             return;
         }
-        self.value = written & self.keep;
+        const half = written & 0xFFFF;
+        if ((half >> 8) != self.key) {
+            self.refused +%= 1;
+            return;
+        }
+        self.value = half & self.keep;
         self.latched +%= 1;
     }
 };
@@ -102,8 +111,10 @@ pub const Ecc = struct {
     }
 
     pub fn read(self: *Ecc, address: u32, width: u3) u32 {
-        _ = width;
-        return switch (address -% base) {
+        const offset = address -% base;
+        const word = lanes.word(offset);
+        const byte = lanes.lane(offset);
+        const raw: u32 = switch (word) {
             off.mrcdecc => self.decoder.value,
             off.mrcraeint => self.code_irq,
             off.mrcraes => self.code_status,
@@ -113,18 +124,31 @@ pub const Ecc = struct {
             off.mrceecc => self.encoder.value,
             else => 0,
         };
+        return lanes.part(raw, byte, width);
     }
 
     pub fn write(self: *Ecc, address: u32, width: u3, value: u32) void {
-        _ = width;
-        switch (address -% base) {
-            off.mrcdecc => self.decoder.store(value & 0xFFFF),
-            off.mrcraeint => self.code_irq = value & field.pair,
-            off.mrcraes => self.code_status &= value,
-            off.mreraint => self.extra_irq = value & field.pair,
-            off.mreraes => self.extra_status &= value,
-            off.mrpsc => self.speed = value & field.mhspen,
-            off.mrceecc => self.encoder.store(value & 0xFFFF),
+        const offset = address -% base;
+        const word = lanes.word(offset);
+        const byte = lanes.lane(offset);
+        switch (word) {
+            off.mrcdecc => self.decoder.store(byte, width, value),
+            off.mrcraeint => if (byte == 0) {
+                self.code_irq = value & field.pair;
+            },
+            off.mrcraes => if (byte == 0) {
+                self.code_status &= value;
+            },
+            off.mreraint => if (byte == 0) {
+                self.extra_irq = value & field.pair;
+            },
+            off.mreraes => if (byte == 0) {
+                self.extra_status &= value;
+            },
+            off.mrpsc => if (byte == 0) {
+                self.speed = value & field.mhspen;
+            },
+            off.mrceecc => self.encoder.store(byte, width, value),
             else => {},
         }
     }
@@ -176,7 +200,9 @@ test "the keyed controls keep only their enable bit and never the key" {
     unit.write(test_at.reg(ecc.off.mrcdecc), 2, 0x8C00 | ecc.field.dececen);
     unit.write(test_at.reg(ecc.off.mrceecc), 2, 0xC000 | ecc.field.eccen);
     try std.testing.expectEqual(ecc.field.dececen, unit.read(test_at.reg(ecc.off.mrcdecc), 2));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_at.reg(ecc.off.mrcdecc) + 1, 1));
     try std.testing.expectEqual(ecc.field.eccen, unit.read(test_at.reg(ecc.off.mrceecc), 2));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_at.reg(ecc.off.mrceecc) + 1, 1));
     try std.testing.expect(!unit.quiet());
 }
 
@@ -188,6 +214,25 @@ test "a store without the key is dropped and counted" {
     try std.testing.expectEqual(@as(u32, 0), unit.read(test_at.reg(ecc.off.mrceecc), 2));
     try std.testing.expectEqual(@as(u32, 1), unit.decoder.refused);
     try std.testing.expectEqual(@as(u32, 1), unit.encoder.refused);
+}
+
+test "narrow byte stores to MRCDECC and MRCEECC cannot carry the 16-bit key" {
+    var unit: ecc.Ecc = .{};
+    unit.write(test_at.reg(ecc.off.mrcdecc), 1, 0x8C02);
+    unit.write(test_at.reg(ecc.off.mrcdecc) + 1, 1, 0x8C);
+    unit.write(test_at.reg(ecc.off.mrceecc), 1, 0xC001);
+    unit.write(test_at.reg(ecc.off.mrceecc) + 1, 1, 0xC0);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_at.reg(ecc.off.mrcdecc), 2));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_at.reg(ecc.off.mrceecc), 2));
+    try std.testing.expectEqual(@as(u32, 2), unit.decoder.narrow_writes);
+    try std.testing.expectEqual(@as(u32, 2), unit.decoder.refused);
+    try std.testing.expectEqual(@as(u32, 2), unit.encoder.narrow_writes);
+    try std.testing.expectEqual(@as(u32, 2), unit.encoder.refused);
+
+    unit.write(test_at.reg(ecc.off.mrcdecc), 4, 0x8C00 | ecc.field.dececen);
+    unit.write(test_at.reg(ecc.off.mrceecc), 4, 0xC000 | ecc.field.eccen);
+    try std.testing.expectEqual(ecc.field.dececen, unit.read(test_at.reg(ecc.off.mrcdecc), 2));
+    try std.testing.expectEqual(ecc.field.eccen, unit.read(test_at.reg(ecc.off.mrceecc), 2));
 }
 
 test "error status only clears, and no error address is ever latched" {

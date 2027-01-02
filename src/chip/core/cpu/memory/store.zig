@@ -5,6 +5,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 
 const code_lines = @import("../code_lines.zig");
+const code_mram = @import("code_mram.zig");
 const external_port = @import("external_port.zig");
 const extra = @import("extra.zig");
 const Initiator = @import("initiator.zig").Initiator;
@@ -34,6 +35,7 @@ pub const Store = struct {
     owns_port: bool = false,
     observer: ?*const observer.Observer = null,
     sram_ecc: ?sram_ecc.Hook = null,
+    code_mram: ?code_mram.Hook = null,
     fanout: code_lines.Fanout = .{},
     lender: ?*Store = null,
     tlb_epoch: u32 = 1,
@@ -67,6 +69,7 @@ pub const Store = struct {
             self.port = first.port;
             self.sdram_demand_zero = first.sdram_demand_zero;
             self.sram_ecc = first.sram_ecc;
+            self.code_mram = first.code_mram;
         }
         self.lender = lender;
         self.syncAliases();
@@ -106,6 +109,7 @@ pub const Store = struct {
         self.owns_port = false;
         self.observer = null;
         self.sram_ecc = null;
+        self.code_mram = null;
         self.lender = null;
         self.tlb_epoch +%= 1;
     }
@@ -258,6 +262,7 @@ pub const Store = struct {
             return self.writeExternal(port, init_by, hit, bytes);
         };
         const target = self.locateWritable(address, bytes.len, check_perm) orelse return AccessError.Unmapped;
+        if (check_perm and !code_mram.allowWrite(self, init_by, target.base, address, bytes.len)) return;
         if (sram_ecc.onWrite(self, init_by, target.base, target.offset, bytes)) return;
         self.hookBytes(init_by, target.base, target.offset, target.bytes, bytes);
         @memcpy(target.bytes, bytes);
@@ -342,6 +347,9 @@ pub const Store = struct {
     }
     pub fn sramEcc(self: *const Store) ?sram_ecc.Hook {
         return if (self.lender) |first| first.sramEcc() else self.sram_ecc;
+    }
+    pub fn codeMram(self: *const Store) ?code_mram.Hook {
+        return if (self.lender) |first| first.codeMram() else self.code_mram;
     }
     pub fn notifyCodeRanges(self: *const Store) void {
         const count = @min(self.map_desc.regions.len, memory_map.max_regions);

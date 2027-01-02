@@ -47,7 +47,7 @@ pub const MemoryBus = struct {
             .flash_base = flash.base,
             .flash_size = flash.size,
             .ns_flash_base = flash.alias_base,
-            .flash_writable = flash.writable,
+            .flash_writable = flash.writable and self.store.codeMram() == null,
             .sram = sram.bytes,
             .sram_base = sram.base,
             .sram_size = sram.size,
