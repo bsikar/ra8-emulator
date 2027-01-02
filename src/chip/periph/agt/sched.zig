@@ -1,14 +1,6 @@
 //! When an AGT channel's next underflow is due on the virtual time base
-//! (RA8EMU-179, slice RA8EMU-512).
-//!
-//! The AGT still counts `agt.step_per_tick` per chunk boundary, and a
-//! boundary is `cadence.instructions` CPU0 cycles at the time base's rate.
-//! So the PCLKB this model already counts at is that ratio, 2048 counts per
-//! 50000 ns, 40.96 MHz. Deriving the rate from the stepping instead of
-//! taking the part's real PCLKB is what keeps a queued underflow on the very
-//! boundary the step lands it on, so moving the AGT onto the event queue
-//! does not shift one line of the corpus. The clock tree slice (RA8EMU-515)
-//! is where PCLKB becomes the part's real number.
+//! (RA8EMU-179, slice RA8EMU-512; extended with AGTMR2.CKS, bus-clock pacing,
+//! and AGT1/compare events).
 const std = @import("std");
 
 const agt = @import("agt.zig");
@@ -19,15 +11,25 @@ const timebase = @import("../time/timebase.zig");
 
 const chip_root = @import("../../root.zig");
 
-/// The PCLKB rate the per-boundary step stands for.
+/// The default PCLKB rate the per-boundary step stands for (40.96 MHz).
 const pclkb_hz: u64 = @as(u64, agt.step_per_tick) * timebase.default_hz / cadence.instructions;
 
-/// The virtual ns channel `index` next underflows at, from `now_ns`. A
-/// stopped channel and a cascaded one (it counts AGT0, not a clock) have
-/// nothing due.
+/// The virtual ns channel `index` next underflows at, from `now_ns`, at the
+/// default PCLKB rate.
 pub fn dueAt(channel: agt.Channel, index: usize, now_ns: u64) ?u64 {
+    return dueAtForClock(channel, index, now_ns, pclkb_hz);
+}
+
+/// The virtual ns channel `index` next underflows at, from `now_ns`, given bus
+/// `bus_pclkb_hz` and honoring both AGTMR1.TCK and AGTMR2.CKS.
+pub fn dueAtForClock(channel: agt.Channel, index: usize, now_ns: u64, bus_pclkb_hz: u64) ?u64 {
     if (!channel.running()) return null;
-    const in_ns = clk.underflowInNs(channel.counter, channel.source(index), pclkb_hz) orelse return null;
+    const in_ns = clk.underflowInNsWithMr2(
+        channel.counter,
+        channel.source(index),
+        channel.mr2,
+        bus_pclkb_hz,
+    ) orelse return null;
     return now_ns +| in_ns;
 }
 
@@ -39,47 +41,49 @@ fn queueId(index: usize) u16 {
 const queue_id_base: u16 = 0x0A00;
 
 /// Put each running channel's next underflow on `queue`, dropping whatever
-/// it had there first. Called at every boundary, so an underflow that just
-/// fired, a channel that stopped and a counter or reload firmware rewrote
-/// all re-arm without hooking the register writes: the next stretch is
-/// sized after this has run.
+/// it had there first.
 pub fn arm(timer: *const agt.Agt, queue: *event_queue.EventQueue, now_ns: u64) event_queue.Error!void {
     for (timer.channels, 0..) |channel, index| {
         _ = queue.cancel(queueId(index));
-        const at = dueAt(channel, index, now_ns) orelse continue;
+        const at = dueAtForClock(channel, index, now_ns, timer.pclkb_hz) orelse continue;
         try queue.schedule(at, queueId(index));
     }
 }
 
 /// One boundary of counting by virtual time rather than by a fixed step:
-/// each channel moves by the PCLKB counts its divider passes between
-/// `from_ns` and `to_ns`. Worked out from absolute time, so a boundary a
-/// timed event narrowed counts a narrow stretch and nothing is lost to
-/// rounding across boundaries. AGT0's underflow still carries into a
-/// cascaded AGT1, in index order, as `Agt.tick` does.
+/// each channel moves by the clock edges its AGTMR1.TCK and AGTMR2.CKS pass
+/// between `from_ns` and `to_ns`, recording AGT0/AGT1 underflow and compare
+/// match events.
 pub fn tickFor(timer: *agt.Agt, from_ns: u64, to_ns: u64) void {
     var carried: u32 = 0;
     for (&timer.channels, 0..) |*channel, index| {
         const source = channel.source(index);
-        const wraps = if (source.cascaded())
-            channel.tickCascade(carried)
-        else
-            channel.advance(countsBetween(from_ns, to_ns, source.divider()));
-        if (index == clk.cascade.low) carried +%= wraps;
-        if (index == 0) timer.pending +%= wraps;
+        const res = if (source.cascaded())
+            channel.tickCascadeDetailed(carried)
+        else blk: {
+            const hz = clk.sourceHz(source, timer.pclkb_hz);
+            const div = clk.totalDivider(source, channel.mr2);
+            break :blk channel.advanceDetailed(countsBetweenForClock(from_ns, to_ns, hz, div));
+        };
+        if (index == clk.cascade.low) carried +%= res.wraps;
+        timer.recordChannelEvents(index, res);
     }
 }
 
-/// Counts of a PCLKB / `divider` clock between two virtual times. Clamped
-/// to the counter's width; a boundary that long wraps the count anyway.
+/// Counts of a default PCLKB / `divider` clock between two virtual times.
 pub fn countsBetween(from_ns: u64, to_ns: u64, divider: u16) u16 {
-    if (to_ns <= from_ns or divider == 0) return 0;
-    const counts = countsAt(to_ns, divider) - countsAt(from_ns, divider);
+    return countsBetweenForClock(from_ns, to_ns, pclkb_hz, divider);
+}
+
+/// Counts of an arbitrary `hz / divider` clock between two virtual times.
+pub fn countsBetweenForClock(from_ns: u64, to_ns: u64, hz: u64, divider: u32) u16 {
+    if (to_ns <= from_ns or hz == 0 or divider == 0) return 0;
+    const counts = countsAtForClock(to_ns, hz, divider) - countsAtForClock(from_ns, hz, divider);
     return @intCast(@min(counts, std.math.maxInt(u16)));
 }
 
-fn countsAt(at_ns: u64, divider: u16) u128 {
-    return @as(u128, at_ns) * pclkb_hz / (timebase.ns_per_s * @as(u128, divider));
+fn countsAtForClock(at_ns: u64, hz: u64, divider: u32) u128 {
+    return @as(u128, at_ns) * @as(u128, hz) / (timebase.ns_per_s * @as(u128, divider));
 }
 
 const test_agt = chip_root.periph.agt;
@@ -165,7 +169,6 @@ test "a narrowed boundary counts its own stretch, and nothing is lost across the
 test "an AGT underflow fires at its virtual time" {
     var timer = started(999, 0x00);
     const due = sched.dueAt(timer.channels[0], 0, 0).?;
-    // One ns-wide boundary at a time around the due time.
     var at: u64 = 0;
     while (at < due - 1) : (at += 1) {
         sched.tickFor(&timer, at, at + 1);
@@ -173,6 +176,27 @@ test "an AGT underflow fires at its virtual time" {
     try std.testing.expectEqual(@as(u32, 0), timer.pending);
     sched.tickFor(&timer, due - 1, due);
     try std.testing.expectEqual(@as(u32, 1), timer.pending);
+}
+
+test "sched honours AGTMR2.CKS, AGTSCLK, and AGT1 compare events on virtual time" {
+    var timer = test_agt.Agt.init();
+    timer.channels[1].counter = 1023;
+    timer.channels[1].reload = 1023;
+    timer.channels[1].cmpa = 500;
+    timer.channels[1].cmsr = test_agt.compare.mask.tcmea;
+    timer.channels[1].mr1 = @backingInt(test_agt.clock.Source.agtsclk);
+    timer.channels[1].mr2 = 5; // 32768 Hz / 32 = 1024 Hz -> 1 s underflow
+    timer.channels[1].cr = test_agt.control.tstart;
+
+    const due = sched.dueAtForClock(timer.channels[1], 1, 0, timer.pclkb_hz).?;
+    try std.testing.expectEqual(@as(u64, 1_000_000_000), due);
+
+    sched.tickFor(&timer, 0, due);
+    try std.testing.expectEqual(@as(u32, 1), timer.pending_agt1);
+    const ev = timer.dueEvents();
+    try std.testing.expectEqual(@as(usize, 2), ev.len);
+    try std.testing.expectEqual(test_agt.event.agt1, ev.get(0));
+    try std.testing.expectEqual(test_agt.event.agt1_cmpa, ev.get(1));
 }
 
 test "arm puts each running channel's underflow on the queue under its own id" {
@@ -188,11 +212,11 @@ test "arm puts each running channel's underflow on the queue under its own id" {
     try std.testing.expectEqual(@as(usize, 1), queue.count);
     try std.testing.expectEqual(sched.dueAt(timer.channels[0], 0, 6_000), queue.next());
     // A second running channel gets its own entry; a stopped one drops out.
-    timer.channels[3] = timer.channels[0];
+    timer.channels[1] = timer.channels[0];
     try sched.arm(&timer, &queue, 6_000);
     try std.testing.expectEqual(@as(usize, 2), queue.count);
     timer.channels[0].cr = 0;
-    timer.channels[3].cr = 0;
+    timer.channels[1].cr = 0;
     try sched.arm(&timer, &queue, 7_000);
     try std.testing.expectEqual(@as(?u64, null), queue.next());
 }

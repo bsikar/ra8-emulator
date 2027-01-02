@@ -98,32 +98,39 @@ pub const Calendar = struct {
 
     /// Move the clock on by one second, carrying through every field.
     pub fn advance(self: *Calendar) void {
+        _ = self.advanceAndRolledDay();
+    }
+
+    /// Move the clock on by one second, returning true when midnight rolled
+    /// the day forward (so the caller can advance RWKCNT).
+    pub fn advanceAndRolledDay(self: *Calendar) bool {
         if (self.second +| 1 < limit.seconds_per_minute) {
             self.second += 1;
-            return;
+            return false;
         }
         self.second = 0;
         if (self.minute +| 1 < limit.minutes_per_hour) {
             self.minute += 1;
-            return;
+            return false;
         }
         self.minute = 0;
         if (self.hour +| 1 < limit.hours_per_day) {
             self.hour += 1;
-            return;
+            return false;
         }
         self.hour = 0;
         if (self.day < daysIn(self.month, self.year)) {
             self.day += 1;
-            return;
+            return true;
         }
         self.day = 1;
         if (self.month < limit.months_per_year) {
             self.month += 1;
-            return;
+            return true;
         }
         self.month = 1;
         self.year = @intCast((@as(u16, self.year) + 1) % limit.years_per_century);
+        return true;
     }
 };
 
@@ -146,7 +153,7 @@ test "a year past the century wraps, because the counter holds two digits" {
 
 test "a second carries into the minute and the minute into the hour" {
     var now = clock.Calendar{ .second = 59, .minute = 59, .hour = 7 };
-    now.advance();
+    try std.testing.expect(!now.advanceAndRolledDay());
     try std.testing.expectEqual(@as(u8, 0), now.second);
     try std.testing.expectEqual(@as(u8, 0), now.minute);
     try std.testing.expectEqual(@as(u8, 8), now.hour);
@@ -159,7 +166,7 @@ fn lastSecond(day: u8, month: u8, year: u8) clock.Calendar {
 
 test "midnight rolls the day inside a month" {
     var now = lastSecond(27, 3, 26);
-    now.advance();
+    try std.testing.expect(now.advanceAndRolledDay());
     try std.testing.expectEqual(@as(u8, 0), now.hour);
     try std.testing.expectEqual(@as(u8, 28), now.day);
     try std.testing.expectEqual(@as(u8, 3), now.month);
@@ -169,7 +176,7 @@ test "each month rolls after its own last day" {
     const ends = [_][2]u8{ .{ 31, 1 }, .{ 30, 4 }, .{ 31, 7 }, .{ 31, 8 }, .{ 30, 9 }, .{ 30, 11 } };
     for (ends) |end| {
         var now = lastSecond(end[0], end[1], 26);
-        now.advance();
+        try std.testing.expect(now.advanceAndRolledDay());
         try std.testing.expectEqual(@as(u8, 1), now.day);
         try std.testing.expectEqual(end[1] + 1, now.month);
     }
@@ -207,7 +214,7 @@ test "2000 is a leap year and the counter's other leap years fall every fourth" 
 
 test "the last second of the year carries into the next one" {
     var now = lastSecond(31, 12, 25);
-    now.advance();
+    try std.testing.expect(now.advanceAndRolledDay());
     try std.testing.expectEqual(@as(u8, 1), now.day);
     try std.testing.expectEqual(@as(u8, 1), now.month);
     try std.testing.expectEqual(@as(u8, 26), now.year);

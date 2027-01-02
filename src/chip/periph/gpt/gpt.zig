@@ -40,6 +40,8 @@ pub const sync = @import("sync.zig");
 /// The PWM output delay generator: pdg.zig.
 pub const ops = @import("ops.zig");
 pub const pdg = @import("pdg.zig");
+pub const gtodc = pdg;
+pub const odc = pdg;
 const periph = @import("../registry.zig");
 pub const poeg_link = @import("poeg_link.zig");
 const poeg_mod = @import("../poeg.zig");

@@ -90,7 +90,7 @@ fn compareCounts(channel: ch.Channel, side: cmp.Which) ?u64 {
     const live = channel.compares.value(side);
     if (live != 0 and live > cnt and live <= period) return live - cnt;
     if (channel.shape().once()) return null;
-    const next = if (channel.buffered.single(side)) channel.buffered.value(side) else live;
+    const next = if (channel.buffered.enabled(side)) channel.buffered.value(side) else live;
     if (next == 0 or next > period) return null;
     const to_wrap: u64 = if (cnt <= period) @as(u64, period) - cnt + 1 else 1;
     return to_wrap + next;
