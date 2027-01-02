@@ -12,6 +12,7 @@ const BoardBus = @import("board_bus.zig").BoardBus;
 const boot_hooks = @import("boot_hooks.zig");
 const Bus = @import("bus.zig").Bus;
 const bus_fault = @import("../../periph/bus_fault.zig");
+const cache_mod = @import("../../periph/cache/cache.zig");
 const Choice = @import("choice.zig").Choice;
 const code_lines = @import("code_lines.zig");
 const cpu_mod = @import("cpu.zig");
@@ -33,6 +34,7 @@ const SauSource = @import("sau_source.zig").SauSource;
 const scheduler = @import("../scheduler/scheduler.zig");
 const scs_mod = @import("../machine/scs.zig");
 const Source = @import("exception/source.zig").Source;
+const tcm_mod = @import("../../periph/tcm.zig");
 const Until = @import("../until.zig").Until;
 
 /// The register file a `--cpu zig` run hands back when it ends.
@@ -116,6 +118,8 @@ pub const Wiring = struct {
     /// The Non-secure MPU, banked beside `regions`.
     regions_ns: ?*mpu.Mpu = null,
     clears: ?*fault_clear.Clears = null,
+    caches: ?*cache_mod.Cache = null,
+    tcm: ?*tcm_mod.Tcm = null,
     /// The SysTick timers whose arming ends a stretch.
     cut: ?*cpu_mod.systick_cut.Cut = null,
     /// Direct MRAM/SRAM access is enabled only when the run has no memory
@@ -211,6 +215,8 @@ pub fn runOnBoard(
             .regions = wiring.regions,
             .regions_ns = if (wiring.security) wiring.regions_ns else null,
             .clears = wiring.clears,
+            .caches = wiring.caches,
+            .tcm = wiring.tcm,
             .cut = wiring.cut,
             .itm = wiring.itm,
             .itm_until = wiring.until,

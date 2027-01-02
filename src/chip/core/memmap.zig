@@ -63,6 +63,9 @@ pub const Region = struct {
 /// copy that read here (RA8EMU-426) was the empty-.sram_text bug, RA8FW-549.
 pub const itcm_base: u32 = 0x0000_0000;
 pub const itcm_end: u32 = itcm_base + 0x0001_0000;
+/// Full Cortex-M85 ITCM hardware bank ceiling on RA8D2/RA8P1 (128 KiB, HUM 2.1.1).
+pub const itcm_max_bytes: u32 = 128 * 1024;
+pub const itcm_max_end: u32 = itcm_base + itcm_max_bytes;
 
 /// The 1 MB of code MRAM. src/chip/core/part/map.zig gives its size for both
 /// parts. The board maps the whole array, so a read anywhere in it lands,
@@ -75,6 +78,56 @@ pub const mram_base: u32 = 0x0200_0000;
 pub const mram_end: u32 = 0x0210_0000;
 pub const dtcm_base: u32 = 0x2000_0000;
 pub const dtcm_end: u32 = 0x2001_0000;
+/// Full Cortex-M85 DTCM hardware bank ceiling on RA8D2/RA8P1 (128 KiB, HUM 2.1.1).
+pub const dtcm_max_bytes: u32 = 128 * 1024;
+pub const dtcm_max_end: u32 = dtcm_base + dtcm_max_bytes;
+
+/// Configurable Cortex-M85 ITCM / DTCM sizing (up to 128 KiB per bank) and
+/// Armv8.1-M `ITCMCR` / `DTCMCR` `SZ[6:3]` encoding helpers.
+pub const TcmConfig = struct {
+    itcm_bytes: u32 = 0,
+    dtcm_bytes: u32 = dtcm_end - dtcm_base,
+
+    pub const max_bank_bytes: u32 = 128 * 1024;
+    pub const min_bank_bytes: u32 = 4 * 1024;
+
+    pub fn ra8Dual() TcmConfig {
+        return .{ .itcm_bytes = itcm_max_bytes, .dtcm_bytes = dtcm_max_bytes };
+    }
+
+    pub fn ra8e1() TcmConfig {
+        return .{ .itcm_bytes = 16 * 1024, .dtcm_bytes = 16 * 1024 };
+    }
+
+    pub fn isValidSize(bytes: u32) bool {
+        if (bytes == 0) return true;
+        if (bytes < min_bank_bytes or bytes > max_bank_bytes) return false;
+        return (bytes & (bytes - 1)) == 0;
+    }
+
+    /// Encode a bank size into the 4-bit `ITCMCR.SZ` / `DTCMCR.SZ` field
+    /// (`0` = absent, `3` = 4 KiB, ..., `7` = 64 KiB, `8` = 128 KiB).
+    pub fn sizeField(bytes: u32) u4 {
+        if (bytes < min_bank_bytes or !isValidSize(bytes)) return 0;
+        return @intCast(@ctz(bytes) - 9);
+    }
+
+    /// Decode a 4-bit `ITCMCR.SZ` / `DTCMCR.SZ` field into bytes (`0` if < 3).
+    pub fn sizeFromField(sz: u4) u32 {
+        if (sz < 3) return 0;
+        return @as(u32, 512) << sz;
+    }
+
+    pub fn itcmRegion(self: TcmConfig) ?Region {
+        if (self.itcm_bytes == 0 or !isValidSize(self.itcm_bytes)) return null;
+        return .{ .name = "ITCM", .base = itcm_base, .size = self.itcm_bytes, .perms = .{} };
+    }
+
+    pub fn dtcmRegion(self: TcmConfig) ?Region {
+        if (self.dtcm_bytes == 0 or !isValidSize(self.dtcm_bytes)) return null;
+        return .{ .name = "DTCM", .base = dtcm_base, .size = self.dtcm_bytes, .perms = .{} };
+    }
+};
 pub const sram_base: u32 = 0x2200_0000;
 /// The on-chip system SRAM runs to 0x221A_0000, not to the 0x2210_0000 a
 /// 1 MB part would give: it is SRAM0's 1024 KB plus SRAM1's 640 KB, 1664 KB
@@ -224,6 +277,18 @@ pub const cache = struct {
     pub const dccisw: u32 = 0xE000_EF74;
 };
 
+/// Armv8.1-M / Cortex-M85 Memory System Control (`MEMSYSCTL`) PPB registers.
+pub const memsysctl = struct {
+    /// MSCR (`0xE001_E000`): Memory System Control Register (`ICACTIVE|DCACTIVE` reset 0x3000).
+    pub const mscr: u32 = 0xE001_E000;
+    /// PFCR (`0xE001_E004`): Prefetcher Control Register.
+    pub const pfcr: u32 = 0xE001_E004;
+    /// ITCMCR (`0xE001_E010`): Instruction TCM Control Register.
+    pub const itcmcr: u32 = 0xE001_E010;
+    /// DTCMCR (`0xE001_E014`): Data TCM Control Register.
+    pub const dtcmcr: u32 = 0xE001_E014;
+};
+
 /// The SysTick block. Architectural on every Cortex-M, so these are constants
 /// like the rest of the PPB.
 pub const syst = struct {
@@ -345,6 +410,7 @@ pub fn coversRam(base: u32, len: u32) bool {
 const mod = @This();
 
 const test_dwt = mod.dwt;
+const test_memsysctl = mod.memsysctl;
 
 const test_nvic = mod.nvic;
 
@@ -361,7 +427,7 @@ const test_scb = mod.scb;
 const test_syst = mod.syst;
 
 test "every named PPB register falls inside the PPB window" {
-    inline for (.{ test_scb, test_syst, test_nvic, test_dwt }) |block| {
+    inline for (.{ test_scb, test_syst, test_nvic, test_dwt, test_memsysctl }) |block| {
         inline for (@typeInfo(block).@"struct".decl_names) |name| {
             const address = @field(block, name);
             try std.testing.expect(address >= test_ppb_base);
@@ -559,4 +625,22 @@ test "memmap regions, aliases, initiator windows, and debug windows are page-ali
     try std.testing.expect(!mod.initiatorHolds(mod.dtcm_base, 4));
     try std.testing.expect(mod.debugHolds(mod.dtcm_base, 4));
     try std.testing.expect(!mod.debugHolds(mod.ppb_base, 4));
+}
+
+test "TcmConfig validates and encodes ITCM/DTCM bank sizes up to 128 KiB" {
+    const dual = mod.TcmConfig.ra8Dual();
+    try std.testing.expectEqual(@as(u32, 128 * 1024), dual.itcm_bytes);
+    try std.testing.expectEqual(@as(u32, 128 * 1024), dual.dtcm_bytes);
+    try std.testing.expectEqual(@as(u4, 8), mod.TcmConfig.sizeField(128 * 1024));
+    try std.testing.expectEqual(@as(u4, 7), mod.TcmConfig.sizeField(64 * 1024));
+    try std.testing.expectEqual(@as(u4, 5), mod.TcmConfig.sizeField(16 * 1024));
+    try std.testing.expectEqual(@as(u4, 3), mod.TcmConfig.sizeField(4 * 1024));
+    try std.testing.expectEqual(@as(u4, 0), mod.TcmConfig.sizeField(0));
+    try std.testing.expectEqual(@as(u32, 128 * 1024), mod.TcmConfig.sizeFromField(8));
+    try std.testing.expectEqual(@as(u32, 64 * 1024), mod.TcmConfig.sizeFromField(7));
+    try std.testing.expectEqual(@as(u32, 0), mod.TcmConfig.sizeFromField(0));
+    try std.testing.expect(!mod.TcmConfig.isValidSize(256 * 1024));
+    try std.testing.expect(!mod.TcmConfig.isValidSize(48 * 1024));
+    try std.testing.expectEqual(@as(u32, 0x0002_0000), dual.itcmRegion().?.size);
+    try std.testing.expectEqual(@as(u32, 0x0002_0000), dual.dtcmRegion().?.size);
 }

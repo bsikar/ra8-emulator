@@ -273,6 +273,8 @@ fn wirePrimaryScs(state: *State, primary: anytype) void {
             .regions = &state.board.regions,
             .regions_ns = if (primary.security) &state.board.regions_ns else null,
             .clears = &state.board.clears,
+            .caches = if (state.board.desc().memory.resolvedPeripherals() != .ra4t1) &state.board.caches else null,
+            .tcm = if (state.board.desc().memory.resolvedPeripherals() == .ra8_dual or state.board.desc().memory.resolvedPeripherals() == .ra8e1) &state.board.tcm else null,
             .config = primary.scs,
             .systicks = primary.systicks,
             .has_security = primary.security,

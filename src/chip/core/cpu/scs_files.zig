@@ -1,5 +1,6 @@
 //! Mirror SCS writes into the guest-visible register files.
 const bus = @import("bus.zig");
+const cache = @import("../../periph/cache/cache.zig");
 const fault_clear = @import("../../periph/fault/clear.zig");
 const fp_scb = @import("fpu/scb.zig");
 const fp_state = @import("fpu/state.zig");
@@ -14,6 +15,7 @@ const scs_mod = @import("../machine/scs.zig");
 const scs_regs = @import("scs_regs.zig");
 const std = @import("std");
 const systick_cut = @import("systick_cut.zig");
+const tcm_mod = @import("../../periph/tcm.zig");
 const Until = @import("../until.zig").Until;
 
 /// The models inside a core that a plain store into its PPB RAM must reach,
@@ -28,6 +30,10 @@ pub const Scs = struct {
     regions_ns: ?*mpu.Mpu = null,
     /// CFSR, HFSR and SFSR are write-one-to-clear.
     clears: ?*fault_clear.Clears = null,
+    /// Cortex-M85 L1 cache geometry and MEMSYSCTL.MSCR mirror.
+    caches: ?*cache.Cache = null,
+    /// Cortex-M85 ITCMCR/DTCMCR control and backing mirror.
+    tcm: ?*tcm_mod.Tcm = null,
     /// FPCCR, FPCAR and FPDSCR, read and written in the core's FP state.
     fp: ?*fp_state.State = null,
     /// The SysTick timers a store can arm, and the stretch cut it latches.
@@ -98,15 +104,17 @@ pub const Scs = struct {
             unit.record(address, @intCast(width), std.mem.readInt(u32, &padded, .little), standing);
             unit.apply(memory) catch return bus.Error.Unmapped;
         }
-        try self.mirrorModels(memory, address, effective);
+        try self.mirrorModels(guest_memory, memory, address, effective);
     }
 
-    fn mirrorModels(self: Scs, memory: bus.Bus, address: u32, effective: []const u8) bus.Error!void {
+    fn mirrorModels(self: Scs, guest_memory: GuestBus, memory: bus.Bus, address: u32, effective: []const u8) bus.Error!void {
         if (self.partitions) |unit| try bankPartition(memory, unit, address, effective);
         if (self.regions) |unit| try bankRegion(memory, unit, address, effective, 0);
         if (self.regions_ns) |unit| if (mpu_ns.normalOf(address)) |normal| {
             try bankRegion(memory, unit, normal, effective, mpu_ns.offset);
         };
+        if (self.caches) |unit| try fileCache(memory, unit, address, effective);
+        if (self.tcm) |unit| try fileTcm(guest_memory, memory, unit, address, effective);
         if (self.fp) |state| try fileFp(memory, state, address, effective);
         if (self.itm) |port| try fileItmWatched(memory, port, self.itm_until, address, effective);
     }
@@ -142,6 +150,41 @@ fn bankRegion(memory: bus.Bus, unit: *mpu.Mpu, address: u32, bytes: []const u8, 
         const words = unit.pairFor(@intCast(offset));
         try putWord(memory, where[0] + shift, words[0]);
         try putWord(memory, where[1] + shift, words[1]);
+    }
+}
+
+const BusWordCore = struct {
+    memory: bus.Bus,
+    pub fn writeWord(self: BusWordCore, address: u32, value: u32) bus.Error!void {
+        return putWord(self.memory, address, value);
+    }
+};
+
+fn fileCache(memory: bus.Bus, unit: *cache.Cache, address: u32, bytes: []const u8) bus.Error!void {
+    if (bytes.len != 4) return;
+    switch (address) {
+        memmap.cache.ctr,
+        memmap.cache.ccsidr,
+        memmap.cache.csselr,
+        memmap.scb.ccr,
+        memmap.memsysctl.mscr,
+        => {
+            const word = std.mem.readInt(u32, bytes[0..4], .little);
+            try unit.observeStore(BusWordCore{ .memory = memory }, address, word);
+        },
+        else => {},
+    }
+}
+
+fn fileTcm(guest_memory: GuestBus, memory: bus.Bus, unit: *tcm_mod.Tcm, address: u32, bytes: []const u8) bus.Error!void {
+    if (bytes.len != 4) return;
+    if (address != memmap.memsysctl.itcmcr and address != memmap.memsysctl.dtcmcr) return;
+    const word = std.mem.readInt(u32, bytes[0..4], .little);
+    if (unit.observeControlWrite(address, word)) |canonical| {
+        try putWord(memory, address, canonical);
+        switch (guest_memory) {
+            .store => |s| unit.syncBacking(s.store) catch return bus.Error.Unmapped,
+        }
     }
 }
 
@@ -316,3 +359,45 @@ test "scs_files fileItm captures stimulus text, trips Until matcher, and restore
 
 const TestGuest = @import("memory/guest/guest.zig").Guest;
 const TestStore = @import("memory/store.zig").Store;
+
+test "scs_files mirrors CSSELR->CCSIDR, MEMSYSCTL.MSCR, and ITCMCR dynamic backing" {
+    var store = try TestStore.init(null);
+    defer store.deinit();
+    const guest: TestGuest = .{ .store = &store };
+    const gb = GuestBus.of(&guest, false);
+
+    var caches = cache.Cache.init();
+    var tcm_unit = tcm_mod.Tcm.init();
+    try caches.prime(guest);
+    try tcm_unit.prime(guest);
+    const scs: Scs = .{ .caches = &caches, .tcm = &tcm_unit };
+
+    // Out of reset: L1 D-cache CCSIDR and MSCR.{ICACTIVE,DCACTIVE}.
+    try std.testing.expectEqual(cache.geometry.ccsidr.dcache, try guest.readWord(memmap.cache.ccsidr));
+    try std.testing.expectEqual(cache.geometry.mscr.reset, try guest.readWord(memmap.memsysctl.mscr));
+
+    // Write CSSELR = 1 (L1 I-cache) -> CCSIDR immediately switches.
+    var w: [4]u8 = undefined;
+    std.mem.writeInt(u32, &w, cache.geometry.csselr.icache_l1, .little);
+    try scs.store(gb, memmap.cache.csselr, &w);
+    try std.testing.expectEqual(cache.geometry.ccsidr.icache, try guest.readWord(memmap.cache.ccsidr));
+
+    // Attempted overwrite of read-only CCSIDR is refused and restored.
+    std.mem.writeInt(u32, &w, 0xDEAD_BEEF, .little);
+    try scs.store(gb, memmap.cache.ccsidr, &w);
+    try std.testing.expectEqual(cache.geometry.ccsidr.icache, try guest.readWord(memmap.cache.ccsidr));
+    try std.testing.expectEqual(@as(u32, 1), caches.refused);
+
+    // Clear MSCR.{ICACTIVE,DCACTIVE} live.
+    std.mem.writeInt(u32, &w, 0, .little);
+    try scs.store(gb, memmap.memsysctl.mscr, &w);
+    try std.testing.expect(!caches.activeForVoltageScaling());
+
+    // Enable ITCM via ITCMCR: SZ stays 0x8 (128 KiB) and 0x0000_0000..0x0002_0000 backs immediately.
+    try std.testing.expect(!store.backed(memmap.itcm_base, 4));
+    std.mem.writeInt(u32, &w, 0xFF01, .little);
+    try scs.store(gb, memmap.memsysctl.itcmcr, &w);
+    try std.testing.expectEqual(@as(u32, 0x41), try guest.readWord(memmap.memsysctl.itcmcr));
+    try std.testing.expect(store.backed(memmap.itcm_base, 4));
+    try std.testing.expect(store.backed(memmap.itcm_base + 128 * 1024 - 4, 4));
+}

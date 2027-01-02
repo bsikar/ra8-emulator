@@ -162,6 +162,8 @@ pub const Loop = struct {
             .regions = &board.regions,
             .regions_ns = primaryMpuNs(board, primary.security),
             .clears = &board.clears,
+            .caches = if (board.desc().memory.resolvedPeripherals() != .ra4t1) &board.caches else null,
+            .tcm = if (board.desc().memory.resolvedPeripherals() == .ra8_dual or board.desc().memory.resolvedPeripherals() == .ra8e1) &board.tcm else null,
             .cut = cut,
             .fast_memory = options.watch_place == null and wrap == null,
             .blocks = options.blocks,

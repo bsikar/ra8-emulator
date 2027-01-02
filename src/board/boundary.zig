@@ -298,7 +298,9 @@ pub fn takeResetRequestsFrom(self: *Board, core: anytype, issuer: chip.periph.re
     }
     if (issuer == .cpu1) return;
     try self.clears.apply(core);
-    if (self.desc().memory.resolvedPeripherals() != .ra4t1) try self.caches.poll(core);
+    const pset = self.desc().memory.resolvedPeripherals();
+    if (pset != .ra4t1) try self.caches.poll(core);
+    if (pset == .ra8_dual or pset == .ra8e1) try self.tcm.poll(core);
     try self.regions.poll(core);
     if (try self.control.poll(core)) resetForFrom(self, .software, issuer);
 }

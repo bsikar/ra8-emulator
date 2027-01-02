@@ -151,6 +151,8 @@ pub fn runInstrumented(
             .regions = &board.regions,
             .regions_ns = if (primary.security) &board.regions_ns else null,
             .clears = &board.clears,
+            .caches = if (board.desc().memory.resolvedPeripherals() != .ra4t1) &board.caches else null,
+            .tcm = if (board.desc().memory.resolvedPeripherals() == .ra8_dual or board.desc().memory.resolvedPeripherals() == .ra8e1) &board.tcm else null,
             .cut = &cut,
             .fast_memory = options.watch_place == null,
             .blocks = false,

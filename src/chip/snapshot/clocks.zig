@@ -32,7 +32,7 @@ const parts = [_]Part{
     .{ .name = "loco", .skip = &.{"protection"} },
     .{ .name = "tree", .skip = &.{ "protection", "oscillators", "brownout" } },
     .{ .name = "plls", .skip = &.{ "protection", "oscillators" } },
-    .{ .name = "voltage", .skip = &.{"protection"} },
+    .{ .name = "voltage", .skip = &.{ "protection", "caches" } },
     .{ .name = "brownout", .skip = &.{"voltage"} },
     .{ .name = "low_power", .skip = &.{"protection"} },
     .{ .name = "standby_cancel" },

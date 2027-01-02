@@ -22,9 +22,9 @@ pub const board_included = .{
     "octa",            "cipher",      "card",                 "host_card",      "ecc",        "audio",            "microphone",
     "clock",           "can",         "mailbox",              "npu",            "lowpower",   "interval",         "pwm",
     "pwm_delay",       "ptp",         "monitors",             "watchdog",       "heartbeat",  "link",             "receiver",
-    "host",            "causes",      "control",              "clears",         "caches",     "regions",          "regions_ns",
-    "guard",           "partitions",  "ra4t1",                "ext",            "reboot",     "part",             "fcache",
-    "hx",
+    "host",            "causes",      "control",              "clears",         "caches",     "tcm",              "regions",
+    "regions_ns",      "guard",       "partitions",           "ra4t1",          "ext",        "reboot",           "part",
+    "fcache",          "hx",
 };
 
 pub const board_excluded = .{
@@ -86,11 +86,11 @@ pub fn hashC6(h: *Hasher, part: *const ra8.components.esp_hosted.C6) void {
 
 fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
     inline for (.{
-        "clock",          "interval",     "pwm_delay",        "ptp",             "protection",
-        "standby_cancel", "attribution",  "sram_attribution", "memory_monitors", "second_core",
-        "control",        "clears",       "caches",           "regions",         "regions_ns",
-        "partitions",     "memory_rates", "memory_ecc",       "sdram",           "cipher",
-        "ecc",
+        "clock",          "interval",    "pwm_delay",        "ptp",             "protection",
+        "standby_cancel", "attribution", "sram_attribution", "memory_monitors", "second_core",
+        "control",        "clears",      "caches",           "tcm",             "regions",
+        "regions_ns",     "partitions",  "memory_rates",     "memory_ecc",      "sdram",
+        "cipher",         "ecc",
     }) |name| h.auto(@field(board, name));
 
     h.autoExcept(board.pwm, .{"poeg"});
@@ -104,7 +104,7 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.loco, .{"protection"});
     h.autoExcept(board.tree, .{ "protection", "oscillators", "brownout" });
     h.autoExcept(board.plls, .{ "protection", "oscillators" });
-    h.autoExcept(board.voltage, .{"protection"});
+    h.autoExcept(board.voltage, .{ "protection", "caches" });
     h.autoExcept(board.brownout, .{"voltage"});
     h.autoExcept(board.low_power, .{"protection"});
     h.autoExcept(board.gpt_clock, .{"modules"});

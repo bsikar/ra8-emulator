@@ -89,6 +89,7 @@ fn voltage(j: anytype, board: *Board) !void {
     try j.field("transitions", unit.transitions);
     try j.field("dropped_locked", unit.dropped_locked);
     try j.field("flag_writes", unit.flag_writes);
+    try j.field("cache_active_hazards", unit.cache_hazards);
     try j.field("pll_selects_hazard", watch.brownouts);
     try j.field("pll_selects_safe", watch.lifts);
     try j.close('}');
@@ -199,6 +200,7 @@ test "a quiet board has every clocks key" {
         "transitions",
         "dropped_locked",
         "flag_writes",
+        "cache_active_hazards",
         "pll_selects_hazard",
         "pll_selects_safe",
     });
