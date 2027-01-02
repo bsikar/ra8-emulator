@@ -24,8 +24,8 @@ const std = @import("std");
 
 const code_mram = @import("../../core/cpu/memory/code_mram.zig");
 const exec = @import("exec.zig");
-const Initiator = @import("../../core/cpu/memory/initiator.zig").Initiator;
 const Guest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
+const Initiator = @import("../../core/cpu/memory/initiator.zig").Initiator;
 const lanes = @import("../lanes.zig");
 const maci = @import("../maci.zig");
 const periph = @import("../registry.zig");
