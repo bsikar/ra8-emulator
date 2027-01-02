@@ -11,6 +11,7 @@ const std = @import("std");
 
 const regs = @import("../usbhs/regs.zig");
 const usbfs = @import("usbfs.zig");
+const usbhs = @import("../usbhs/usbhs.zig");
 
 const chip_root = @import("../../root.zig");
 
@@ -112,39 +113,60 @@ pub const Host = struct {
         }
     }
 
-    pub fn tick(self: *Host, device: *usbfs.Device) void {
+    pub fn quietHs(self: *const Host, hs: *const usbhs.Host) bool {
         switch (self.step) {
-            .waiting => if (state(device) == usbfs.intsts0.dvsq_default) self.advance(.device_descriptor),
-            .device_descriptor => self.read(device, requests.device_descriptor, &self.device, .set_address),
+            .configured, .failed => return true,
+            .waiting => {
+                if (!hs.phy.powered() or !hs.isDeviceMode()) return true;
+                return (hs.dev.interruptStatus() & regs.int0.dvsq_mask) != regs.int0.dvsq_default;
+            },
+            else => return false,
+        }
+    }
+
+    pub fn tick(self: *Host, device: *usbfs.Device) void {
+        if (device.isHostMode()) return;
+        self.tickTarget(FsTarget{ .device = device });
+    }
+
+    pub fn tickHs(self: *Host, hs: *usbhs.Host) void {
+        if (!hs.phy.powered() or !hs.isDeviceMode()) return;
+        self.tickTarget(HsTarget{ .hs = hs });
+    }
+
+    fn tickTarget(self: *Host, target: anytype) void {
+        switch (self.step) {
+            .waiting => if (target.dvsq() == usbfs.intsts0.dvsq_default) self.advance(.device_descriptor),
+            .device_descriptor => self.read(target, requests.device_descriptor, &self.device, .set_address),
             .set_address => {
-                device.setup(requests.set_address);
+                target.setup(requests.set_address);
                 self.advance(.config_descriptor);
             },
-            .config_descriptor => self.read(device, requests.config_descriptor, self.config[0..9], .full_config),
-            .full_config => self.readAll(device),
-            .set_configuration, .set_interface, .set_halt, .clear_halt => self.tickControlWrite(device),
-            .get_configuration => self.read(device, requests.get_configuration, &self.config_value, .get_status),
-            .get_status => self.read(device, requests.get_status, &self.status, .string_languages),
-            .string_languages => self.readLanguages(device),
-            .string_product => self.readProduct(device),
+            .config_descriptor => self.read(target, requests.config_descriptor, self.config[0..9], .full_config),
+            .full_config => self.readAll(target),
+            .set_configuration, .set_interface, .set_halt, .clear_halt => self.tickControlWrite(target),
+            .get_configuration => self.read(target, requests.get_configuration, &self.config_value, .get_status),
+            .get_status => self.read(target, requests.get_status, &self.status, .string_languages),
+            .string_languages => self.readLanguages(target),
+            .string_product => self.readProduct(target),
             .configured, .failed => {},
         }
     }
 
-    fn tickControlWrite(self: *Host, device: *usbfs.Device) void {
+    fn tickControlWrite(self: *Host, target: anytype) void {
         switch (self.step) {
-            .set_configuration => if (self.write(device, requests.set_configuration)) |answer| {
+            .set_configuration => if (self.write(target, requests.set_configuration)) |answer| {
                 self.advance(if (answer == .ack) .get_configuration else .failed);
             },
-            .set_interface => if (self.write(device, requests.set_interface)) |answer| {
+            .set_interface => if (self.write(target, requests.set_interface)) |answer| {
                 self.interface = answer;
                 self.advance(if (firstEndpoint(self.configuration()) != null) .set_halt else .configured);
             },
-            .set_halt => if (self.write(device, requests.endpointHalt(true, self.endpoint()))) |answer| {
+            .set_halt => if (self.write(target, requests.endpointHalt(true, self.endpoint()))) |answer| {
                 self.halt_set = answer;
                 self.advance(.clear_halt);
             },
-            .clear_halt => if (self.write(device, requests.endpointHalt(false, self.endpoint()))) |answer| {
+            .clear_halt => if (self.write(target, requests.endpointHalt(false, self.endpoint()))) |answer| {
                 self.halt_clear = answer;
                 self.advance(.configured);
             },
@@ -162,31 +184,31 @@ pub const Host = struct {
     /// buffer). The length is taken once, from the header, before the read
     /// starts overwriting it. A set no longer than its header needs no
     /// second read.
-    fn readAll(self: *Host, device: *usbfs.Device) void {
+    fn readAll(self: *Host, target: anytype) void {
         if (self.config_len == 0) {
             const declared = std.mem.readInt(u16, self.config[2..4], .little);
             self.config_len = @intCast(@min(declared, self.config.len));
         }
         const total = self.config_len;
         if (total <= 9) return self.advance(.set_configuration);
-        self.read(device, requests.configDescriptor(self.config_len), self.config[0..total], .set_configuration);
+        self.read(target, requests.configDescriptor(self.config_len), self.config[0..total], .set_configuration);
     }
 
     /// String descriptor 0, only from a device that names a string. One
     /// whose iManufacturer, iProduct and iSerialNumber are all 0 has no
     /// strings at all (USB 2.0 9.6.7) and may stall the request.
-    fn readLanguages(self: *Host, device: *usbfs.Device) void {
+    fn readLanguages(self: *Host, target: anytype) void {
         if (std.mem.allEqual(u8, self.device[14..17], 0)) return self.advance(.set_interface);
-        self.read(device, requests.stringDescriptor(0, 0), &self.languages, .string_product);
+        self.read(target, requests.stringDescriptor(0, 0), &self.languages, .string_product);
     }
 
     /// The iProduct string in the device's first language; a device that
     /// names no product, or lists no language, has nothing to read.
-    fn readProduct(self: *Host, device: *usbfs.Device) void {
+    fn readProduct(self: *Host, target: anytype) void {
         const index = self.device[15];
         if (index == 0 or self.languages[0] < 4) return self.advance(.set_interface);
         const language = std.mem.readInt(u16, self.languages[2..4], .little);
-        self.read(device, requests.stringDescriptor(index, language), &self.product, .set_interface);
+        self.read(target, requests.stringDescriptor(index, language), &self.product, .set_interface);
     }
 
     /// The endpoint the halt requests aim at: the first one the set lists.
@@ -219,12 +241,12 @@ pub const Host = struct {
     /// A control read: SETUP, IN packets until the requested length is in or
     /// a short packet ends it, the OUT status token on the next boundary,
     /// then the driver's CCPL.
-    fn read(self: *Host, device: *usbfs.Device, packet: [8]u8, into: []u8, next: Step) void {
-        if (!self.send(device, packet)) return;
+    fn read(self: *Host, target: anytype, packet: [8]u8, into: []u8, next: Step) void {
+        if (!self.send(target, packet)) return;
         if (!self.patient()) return;
-        if (stalled(device)) return self.refused(next);
+        if (target.stalled()) return self.refused(next);
         var chunk: [max_packet]u8 = undefined;
-        if (device.control.hostTake(&chunk)) |len| {
+        if (target.takeControlIn(&chunk)) |len| {
             const n = @min(len, into.len - self.got);
             @memcpy(into[self.got..][0..n], chunk[0..n]);
             self.got += n;
@@ -232,11 +254,11 @@ pub const Host = struct {
         }
         if (self.got < into.len and !self.short) return;
         if (!self.acked) {
-            device.statusStage();
+            target.statusStage();
             self.acked = true;
             return;
         }
-        if (idle(device)) self.advance(next);
+        if (target.idle()) self.advance(next);
     }
 
     /// GET_CONFIGURATION, GET_STATUS and the string reads are probes: a
@@ -254,24 +276,81 @@ pub const Host = struct {
 
     /// A no-data request: SETUP, then the driver's CCPL or a STALL. Null
     /// while the driver has done neither; the caller picks the next step.
-    fn write(self: *Host, device: *usbfs.Device, packet: [8]u8) ?Answer {
-        if (!self.send(device, packet)) return null;
+    fn write(self: *Host, target: anytype, packet: [8]u8) ?Answer {
+        if (!self.send(target, packet)) return null;
         if (!self.patient()) return null;
-        if (idle(device)) return .ack;
-        if (stalled(device)) return .stall;
+        if (target.idle()) return .ack;
+        if (target.stalled()) return .stall;
         return null;
     }
 
     /// True once the SETUP is out; the boundary that sends it does nothing else.
-    fn send(self: *Host, device: *usbfs.Device, packet: [8]u8) bool {
+    fn send(self: *Host, target: anytype, packet: [8]u8) bool {
         if (self.sent) return true;
-        device.setup(packet);
+        target.setup(packet);
         self.sent = true;
         return false;
     }
 };
 
+const FsTarget = struct {
+    device: *usbfs.Device,
+
+    fn dvsq(self: FsTarget) u16 {
+        return state(self.device);
+    }
+
+    fn setup(self: FsTarget, packet: [8]u8) void {
+        self.device.setup(packet);
+    }
+
+    fn statusStage(self: FsTarget) void {
+        self.device.statusStage();
+    }
+
+    fn takeControlIn(self: FsTarget, into: []u8) ?u16 {
+        return self.device.control.hostTake(into);
+    }
+
+    fn stalled(self: FsTarget) bool {
+        return self.device.read(usbfs.window.base + regs.reg.dcpctr, 2) & regs.dcpctr.pid_stall != 0;
+    }
+
+    fn idle(self: FsTarget) bool {
+        return self.device.interruptStatus() & usbfs.intsts0.ctsq_mask == usbfs.intsts0.ctsq_idle;
+    }
+};
+
+const HsTarget = struct {
+    hs: *usbhs.Host,
+
+    fn dvsq(self: HsTarget) u16 {
+        return self.hs.dev.interruptStatus() & regs.int0.dvsq_mask;
+    }
+
+    fn setup(self: HsTarget, packet: [8]u8) void {
+        self.hs.dev.setup(packet);
+    }
+
+    fn statusStage(self: HsTarget) void {
+        self.hs.dev.statusStage();
+    }
+
+    fn takeControlIn(self: HsTarget, into: []u8) ?u16 {
+        return self.hs.dev.hostTakeControlIn(into);
+    }
+
+    fn stalled(self: HsTarget) bool {
+        return self.hs.dev.dcpStalled();
+    }
+
+    fn idle(self: HsTarget) bool {
+        return self.hs.dev.interruptStatus() & regs.int0.ctsq_mask == regs.int0.ctsq_idle;
+    }
+};
+
 fn state(device: *const usbfs.Device) u16 {
+    if (device.isHostMode()) return usbfs.intsts0.dvsq_powered;
     return device.interruptStatus() & usbfs.intsts0.dvsq_mask;
 }
 
@@ -286,14 +365,6 @@ fn firstEndpoint(set: []const u8) ?u8 {
         at += length;
     }
     return null;
-}
-
-fn stalled(device: *usbfs.Device) bool {
-    return device.read(usbfs.window.base + regs.reg.dcpctr, 2) & regs.dcpctr.pid_stall != 0;
-}
-
-fn idle(device: *const usbfs.Device) bool {
-    return device.interruptStatus() & usbfs.intsts0.ctsq_mask == usbfs.intsts0.ctsq_idle;
 }
 
 const test_usbfs = chip_root.periph.usbfs;

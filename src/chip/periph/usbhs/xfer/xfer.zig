@@ -271,13 +271,31 @@ pub const Transfer = struct {
         };
         if (!self.data.accepts(which, access)) return;
         if (!self.data.runs(which, pipes.pipes[index].in, false)) return;
+        const maxp = pipes.pipes[index].maxp;
         usbhs_fifo.fillWord(
             &self.port.out[index],
             value,
             access,
-            pipes.pipes[index].maxp,
+            maxp,
             &self.port.oversize,
         );
+        // When DREQE is enabled, filling the FIFO to PIPEMAXP auto-validates the
+        // packet so DMAC/DTC transfers can stream without per-packet CPU BVAL.
+        if (self.data.ports[which].dmaEnabled() and maxp > 0 and self.port.out[index].len >= maxp) {
+            self.commitPipe(index, pipes);
+        }
+    }
+
+    /// True when data port `which` has DREQE set and its aimed pipe has a ready
+    /// FIFO buffer waiting for a DMA/DTC transfer.
+    pub fn dmaRequestActive(self: *const Transfer, which: u32, pipes: *const usbhs_pipe.Table) bool {
+        if (!self.data.dmaEnabled(which)) return false;
+        const index = self.data.ports[which].pipe() orelse return false;
+        if (index == 0 or index >= regs.pipe.count) return false;
+        const p = pipes.pipes[index];
+        if (p.in) return self.port.in[index].ready;
+        if (p.maxp == 0 or !p.armed()) return false;
+        return self.port.out[index].len < p.maxp;
     }
 
     /// DnFIFOCTR: BCLR throws the aimed-at side away, BVAL hands a staged

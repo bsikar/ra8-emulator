@@ -15,6 +15,7 @@
 //! it sets USBE.
 const std = @import("std");
 
+pub const device = @import("device.zig");
 pub const dfifo = @import("dfifo.zig");
 const periph = @import("../registry.zig");
 pub const regs = @import("regs.zig");
@@ -40,6 +41,10 @@ pub const Host = struct {
     pll: usbhs_pll.Pll = .{},
     pipes: pipe.Table = .{},
     xfer: usbhs_xfer.Transfer = .{},
+    /// Peripheral-role state active when `SYSCFG.DCFM == 0`.
+    dev: device.Device = .{},
+    /// Whether host mode previously observed an attached device (for ATTCH/DTCH edges).
+    host_seen: bool = false,
     /// The 16-bit register shadow, for everything the model does not own.
     shadow: [regs.window.words]u16 = @splat(0),
 
@@ -48,10 +53,80 @@ pub const Host = struct {
     off: u32 = 0,
     read_only: u32 = 0,
 
+    /// True when `SYSCFG.DCFM == 0` (High-Speed Device / peripheral role).
+    pub fn isDeviceMode(self: *const Host) bool {
+        return !self.phy.host();
+    }
+
+    /// Power the device-side VBUS pin (`INTSTS0.VBSTS` / `VBINT`).
+    pub fn connectVbus(self: *Host) void {
+        self.dev.connectVbus(self.phy.syscfg);
+    }
+
+    /// Remove device-side VBUS (`INTSTS0.VBSTS = 0`, latches `VBINT`, drops to Powered).
+    pub fn disconnectVbus(self: *Host) void {
+        self.dev.disconnectVbus(self.phy.syscfg);
+    }
+
     /// Say something is on the far end of the cable, the way plugging one in
     /// would.
     pub fn attachDevice(self: *Host) void {
         self.phy.attached = true;
+        self.updateHostAttach();
+    }
+
+    /// Unplug the device on the host jack; latches `INTSTS1.DTCH` if visible.
+    pub fn detachDevice(self: *Host) void {
+        self.phy.attached = false;
+        self.updateHostAttach();
+    }
+
+    fn updateHostAttach(self: *Host) void {
+        const visible = self.phy.attached and self.phy.powered() and self.phy.host() and
+            self.phy.receiving() and (self.phy.dvstctr0 & regs.port.vbusen != 0);
+        if (visible and !self.host_seen) {
+            self.xfer.intsts1 |= regs.int1.attch;
+        } else if (!visible and self.host_seen) {
+            self.xfer.intsts1 |= regs.int1.dtch;
+            self.phy.speed = .none;
+            self.phy.dvstctr0 &= ~(regs.port.uact | regs.port.uact_hw);
+        }
+        self.host_seen = visible;
+    }
+
+    /// Expose this USBHS controller (when in Device mode, `DCFM == 0`) as a `Far`
+    /// peer so a host controller (e.g. `USBFS` with `DCFM == 1`) can enumerate it.
+    pub fn deviceFar(self: *Host) far.Far {
+        return .{ .context = self, .vtable = &device_far_vtable };
+    }
+
+    /// Pump host transfers on a board boundary so IN/OUT completions and DMA
+    /// requests become visible without requiring a CPU poll loop.
+    pub fn pumpHost(self: *Host) void {
+        if (!self.phy.powered() or !self.phy.host()) return;
+        _ = self.xfer.readyStatus(&self.pipes);
+        _ = self.xfer.emptyStatus(&self.pipes);
+    }
+
+    /// USBHS_USB_INT_RESUME interrupt line: asserted when an enabled status bit
+    /// is pending in the active role.
+    pub fn interruptLine(self: *const Host) bool {
+        if (!self.phy.powered()) return false;
+        const intenb0 = self.shadow[word(regs.reg.intenb0)];
+        if (self.isDeviceMode()) {
+            return self.dev.interruptStatus() & intenb0 & 0xFF00 != 0;
+        }
+        const intenb1 = self.shadow[word(regs.reg.intenb1)];
+        return (self.xfer.intsts0.value() & intenb0 & 0xFF00 != 0) or
+            (self.xfer.intsts1 & intenb1 != 0);
+    }
+
+    /// True when data port `which` (`0` = D0FIFO, `1` = D1FIFO) has `DREQE` set
+    /// and its aimed pipe buffer is ready for a DMA/DTC transfer.
+    pub fn dmaRequestActive(self: *const Host, which: u32) bool {
+        if (!self.phy.powered()) return false;
+        if (self.isDeviceMode()) return self.dev.dmaRequestActive(which);
+        return self.xfer.dmaRequestActive(which, &self.pipes);
     }
 
     fn word(offset: u32) u32 {
@@ -83,6 +158,41 @@ pub const Host = struct {
         if (!alwaysOn(offset) and !self.phy.powered()) {
             self.off += 1;
             return 0;
+        }
+        if (self.isDeviceMode()) {
+            if (isFifoPort(offset)) return self.dev.cfifoRead(width);
+            if (dfifo.portOf(offset)) |which| return self.readDeviceDataPort(which, offset, width);
+            return switch (offset) {
+                regs.reg.syscfg => self.phy.syscfg,
+                regs.reg.physet => self.pll.physet,
+                regs.reg.lpsts => self.pll.lpsts,
+                regs.reg.syssts0 => if (self.dev.vbus) self.dev.lineState(self.phy.syscfg) else self.phy.lineState(),
+                regs.reg.dvstctr0 => self.dev.portStatus(),
+                regs.reg.pipesel => self.dev.pipesel,
+                regs.reg.pipecfg => self.dev.readPipeCfg(),
+                regs.reg.pipebuf => self.dev.readPipeBuf(),
+                regs.reg.pipemaxp => self.dev.readPipeMaxp(),
+                regs.reg.pipeperi => self.dev.readPipePeri(),
+                regs.reg.cfifosel => self.dev.cfifosel,
+                regs.reg.cfifoctr => self.dev.cfifoStatus(),
+                regs.reg.brdysts => self.dev.brdy,
+                regs.reg.bempsts => self.dev.bemp,
+                regs.reg.nrdysts => self.dev.nrdy,
+                regs.reg.intsts0 => self.dev.interruptStatus(),
+                regs.reg.intsts1 => self.shadow[word(offset)],
+                regs.reg.usbaddr => self.dev.usbaddr,
+                regs.reg.usbreq => self.dev.usbreq,
+                regs.reg.usbval => self.dev.usbval,
+                regs.reg.usbindx => self.dev.usbindx,
+                regs.reg.usbleng => self.dev.usbleng,
+                regs.reg.dcpcfg => self.dev.dcpcfg,
+                regs.reg.dcpmaxp => self.dev.dcpmaxp,
+                regs.reg.dcpctr => self.dev.readDcpCtr(),
+                else => if (regs.isPipeCtr(offset))
+                    self.dev.readPipeCtr(regs.pipeCtrIndex(offset))
+                else
+                    self.shadow[word(offset)],
+            };
         }
         if (isFifoPort(offset)) return self.xfer.port.readData(width);
         if (dfifo.portOf(offset)) |which| return self.readDataPort(which, offset, width);
@@ -122,16 +232,30 @@ pub const Host = struct {
                 self.off += 1;
                 return;
             }
-            self.xfer.port.writeData(value, width, self.selectedMaxPacket());
+            if (self.isDeviceMode()) {
+                self.dev.cfifoWrite(value, width);
+            } else {
+                self.xfer.port.writeData(value, width, self.selectedMaxPacket());
+            }
             return;
         }
         if (offset == regs.reg.syscfg) {
             self.phy.setSyscfg(v);
             self.pll.clockChanged(self.phy.clocked());
+            self.dev.settle(self.phy.syscfg);
+            self.updateHostAttach();
             return;
         }
         if (!alwaysOn(offset) and !self.phy.powered()) {
             self.off += 1;
+            return;
+        }
+        if (self.isDeviceMode()) {
+            if (dfifo.portOf(offset)) |which| {
+                self.writeDeviceDataPort(which, offset, width, value, v);
+                return;
+            }
+            self.writeDeviceReg(offset, v);
             return;
         }
         if (dfifo.portOf(offset)) |which| {
@@ -220,9 +344,63 @@ pub const Host = struct {
 
     /// DVSTCTR0. A reset released on the port puts the device back in
     /// Default, the way unplugging and replugging it would.
+    fn readDeviceDataPort(self: *Host, which: u32, offset: u32, width: u3) u32 {
+        if (dfifo.isData(offset)) return self.dev.dataPortRead(which, width);
+        if (dfifo.isControl(offset)) return self.dev.dataPortStatus(which);
+        return self.dev.dfifo.ports[which].sel;
+    }
+
+    fn writeDeviceDataPort(self: *Host, which: u32, offset: u32, width: u3, value: u32, v: u16) void {
+        if (dfifo.isData(offset)) {
+            self.dev.dataPortWrite(which, width, value);
+            return;
+        }
+        if (dfifo.isControl(offset)) {
+            self.dev.dataPortControl(which, v);
+            return;
+        }
+        self.dev.selectDataPort(which, v);
+    }
+
+    fn writeDeviceReg(self: *Host, offset: u32, v: u16) void {
+        switch (offset) {
+            regs.reg.syssts0, regs.reg.pllsta => {
+                self.read_only += 1;
+                self.phy.refuseStatus();
+            },
+            regs.reg.usbreq, regs.reg.usbval, regs.reg.usbindx, regs.reg.usbleng => self.read_only += 1,
+            regs.reg.physet => self.pll.setPhyset(v, self.phy.clocked()),
+            regs.reg.lpsts => self.pll.setLpsts(v, self.phy.clocked()),
+            regs.reg.dvstctr0 => _ = self.phy.setPort(v),
+            regs.reg.cfifosel => self.dev.selectCfifo(v),
+            regs.reg.cfifoctr => self.dev.cfifoControl(v),
+            regs.reg.dcpcfg => self.dev.dcpcfg = v,
+            regs.reg.dcpmaxp => self.dev.dcpmaxp = v,
+            regs.reg.dcpctr => self.dev.writeDcpCtr(v),
+            regs.reg.usbaddr => self.dev.usbaddr = v & 0x007F,
+            regs.reg.brdysts => self.dev.brdy &= v,
+            regs.reg.bempsts => self.dev.bemp &= v,
+            regs.reg.nrdysts => self.dev.nrdy &= v,
+            regs.reg.intsts0 => self.dev.writeIntSts0(v),
+            regs.reg.pipesel => self.dev.selectPipe(v),
+            regs.reg.pipecfg => self.dev.writePipeCfg(v),
+            regs.reg.pipebuf => self.dev.writePipeBuf(v),
+            regs.reg.pipemaxp => self.dev.writePipeMaxp(v),
+            regs.reg.pipeperi => self.dev.writePipePeri(v),
+            else => {
+                if (regs.isPipeCtr(offset)) {
+                    self.dev.writePipeCtr(regs.pipeCtrIndex(offset), v);
+                    return;
+                }
+                self.shadow[word(offset)] = v;
+            },
+        }
+    }
+
     fn setPort(self: *Host, value: u16) void {
         const before = self.phy.resets;
         _ = self.phy.setPort(value);
+        self.updateHostAttach();
         if (self.phy.resets != before) self.xfer.busReset();
     }
 
@@ -255,12 +433,12 @@ pub const Host = struct {
 
     pub fn refusals(self: *const Host) u32 {
         return self.misaligned + self.off + self.read_only +
-            self.phy.refusals() + self.pipes.refusals() + self.xfer.refusals();
+            self.phy.refusals() + self.pipes.refusals() + self.xfer.refusals() + self.dev.refusals();
     }
 
     pub fn quiet(self: *const Host) bool {
         return self.phy.quiet() and self.pll.quiet() and self.pipes.quiet() and
-            self.xfer.quiet() and self.refusals() == 0;
+            self.xfer.quiet() and self.dev.quiet() and self.refusals() == 0;
     }
 
     pub fn block(self: *Host) periph.Block {
@@ -283,6 +461,75 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Host = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const device_far_vtable: far.Far.VTable = .{
+    .setupFn = farSetup,
+    .statusStageFn = farStatusStage,
+    .answerFn = farAnswer,
+    .takeInFn = farTakeIn,
+    .bulkInFn = farBulkIn,
+    .bulkOutFn = farBulkOut,
+    .busResetFn = farBusReset,
+    .controlOutFn = farControlOut,
+};
+
+fn farCast(context: *anyopaque) *Host {
+    return @ptrCast(@alignCast(context));
+}
+
+fn farActive(self: *const Host) bool {
+    return self.phy.powered() and self.isDeviceMode();
+}
+
+fn farSetup(context: *anyopaque, packet: [8]u8) void {
+    const self = farCast(context);
+    if (!farActive(self)) return;
+    self.dev.setup(packet);
+}
+
+fn farStatusStage(context: *anyopaque) void {
+    const self = farCast(context);
+    if (!farActive(self)) return;
+    self.dev.statusStage();
+}
+
+fn farAnswer(context: *anyopaque) far.Answer {
+    const self = farCast(context);
+    if (!farActive(self)) return .pending;
+    if (self.dev.dcpStalled()) return .stall;
+    if (self.dev.interruptStatus() & regs.int0.ctsq_mask == regs.int0.ctsq_idle) return .ack;
+    return .pending;
+}
+
+fn farTakeIn(context: *anyopaque, into: []u8) ?u16 {
+    const self = farCast(context);
+    if (!farActive(self)) return null;
+    return self.dev.hostTakeControlIn(into);
+}
+
+fn farControlOut(context: *anyopaque, bytes: []const u8) bool {
+    const self = farCast(context);
+    if (!farActive(self)) return false;
+    return self.dev.hostControlOut(bytes);
+}
+
+fn farBulkIn(context: *anyopaque, endpoint: u4, into: []u8) ?u16 {
+    const self = farCast(context);
+    if (!farActive(self)) return null;
+    return self.dev.hostBulkIn(endpoint, into);
+}
+
+fn farBulkOut(context: *anyopaque, endpoint: u4, bytes: []const u8) bool {
+    const self = farCast(context);
+    if (!farActive(self)) return false;
+    return self.dev.hostBulkOut(endpoint, bytes);
+}
+
+fn farBusReset(context: *anyopaque) void {
+    const self = farCast(context);
+    if (!farActive(self)) return;
+    self.dev.busReset(self.phy.syscfg);
 }
 
 const usbhs = @This();
@@ -520,6 +767,7 @@ test "the PLL locks for a driver that never writes SCKE, as the HS driver does" 
 }
 
 test {
+    _ = device;
     _ = dfifo;
     _ = fifo;
     _ = int;
@@ -580,4 +828,98 @@ test "non-reset DVSTCTR0 writes do not trigger spurious transfer busReset" {
     host.write(at(regs.reg.dvstctr0), 2, regs.port.vbusen);
     try std.testing.expect(!host.xfer.in_flight);
     try std.testing.expectEqual(@as(u16, 0), host.xfer.brdy);
+}
+
+test "USBHS with DCFM=0 operates as High-Speed Device: VBUS, chirp RHST=HS, DCP, and pipes" {
+    var hs = usbhs.Host{};
+    hs.connectVbus();
+    bringUpPhy(&hs);
+    // Device role (DCFM=0) with HSE + CNEN + DPRPU + USBE
+    hs.write(at(regs.reg.syscfg), 2, regs.syscfg.usbe | regs.syscfg.hse | regs.syscfg.cnen | regs.syscfg.dprpu);
+    try std.testing.expect(hs.isDeviceMode());
+    try std.testing.expectEqual(@as(u32, regs.port.lnst_j), hs.read(at(regs.reg.syssts0), 2));
+    try std.testing.expectEqual(@as(u32, regs.port.rhst_high), hs.read(at(regs.reg.dvstctr0), 2) & regs.port.rhst_mask);
+    const sts = hs.read(at(regs.reg.intsts0), 2);
+    try std.testing.expectEqual(@as(u32, regs.int0.dvsq_default), sts & regs.int0.dvsq_mask);
+    try std.testing.expect(sts & regs.int0.dvst != 0);
+    try std.testing.expect(sts & regs.int0.vbsts != 0);
+
+    // Enable CTRT interrupt and deliver GET_DESCRIPTOR via deviceFar()
+    hs.write(at(regs.reg.intsts0), 2, ~@as(u32, regs.int0.dvst | regs.int0.vbint));
+    hs.write(at(regs.reg.intenb0), 2, regs.int0.ctrt | regs.int0.brdy | regs.int0.bemp | regs.int0.nrdy);
+    try std.testing.expect(!hs.interruptLine());
+    const peer = hs.deviceFar();
+    peer.setup(.{ 0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00 });
+    try std.testing.expect(hs.interruptLine());
+    try std.testing.expectEqual(@as(u32, 0x0680), hs.read(at(regs.reg.usbreq), 2));
+    try std.testing.expectEqual(@as(u32, 0x0100), hs.read(at(regs.reg.usbval), 2));
+    try std.testing.expectEqual(@as(u32, 18), hs.read(at(regs.reg.usbleng), 2));
+
+    // Firmware sends DCP IN descriptor via CFIFO
+    hs.write(at(regs.reg.cfifosel), 2, regs.fifo.isel);
+    hs.write(at(regs.reg.cfifo), 4, 0x0200_0112);
+    hs.write(at(regs.reg.cfifoctr), 2, regs.fifo.bval);
+    var buf: [64]u8 = undefined;
+    const n = peer.takeIn(&buf) orelse return error.NothingSent;
+    try std.testing.expectEqualSlices(u8, &.{ 0x12, 0x01, 0x00, 0x02 }, buf[0..n]);
+    try std.testing.expect(hs.read(at(regs.reg.bempsts), 2) & regs.status.dcp != 0);
+    peer.statusStage();
+    hs.write(at(regs.reg.dcpctr), 2, regs.dcpctr.ccpl | regs.dcpctr.pid_buf);
+    try std.testing.expectEqual(far.Answer.ack, peer.answer());
+
+    // SET_ADDRESS & SET_CONFIGURATION
+    peer.setup(.{ 0x00, 0x05, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00 });
+    try std.testing.expectEqual(@as(u32, 3), hs.read(at(regs.reg.usbaddr), 2));
+    peer.setup(.{ 0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 });
+    try std.testing.expectEqual(@as(u32, regs.int0.dvsq_configured), hs.read(at(regs.reg.intsts0), 2) & regs.int0.dvsq_mask);
+
+    // Open bulk IN PIPE1 (512B) & bulk OUT PIPE2 (512B) and transfer over D0FIFO/D1FIFO with DREQE
+    hs.write(at(regs.reg.pipesel), 2, 1);
+    hs.write(at(regs.reg.pipecfg), 2, regs.pipe.type_bulk | regs.pipe.dir_transmit | 1);
+    hs.write(at(regs.reg.pipemaxp), 2, 4);
+    hs.write(at(regs.reg.pipesel), 2, 2);
+    hs.write(at(regs.reg.pipecfg), 2, regs.pipe.type_bulk | 2);
+    hs.write(at(regs.reg.pipemaxp), 2, 512);
+    hs.write(at(regs.reg.pipesel), 2, 0);
+
+    // D0FIFO TX with DREQE: writing full maxp (4 bytes) auto-commits!
+    hs.write(at(regs.reg.d0fifosel), 2, (regs.dfifo.mbw_32 << regs.dfifo.mbw_shift) | regs.dfifo.dreqe | 1);
+    try std.testing.expect(hs.dmaRequestActive(0));
+    hs.write(at(regs.reg.d0fifo), 4, 0x4443_4241);
+    try std.testing.expect(!hs.dmaRequestActive(0));
+    const bulk_len = peer.bulkIn(1, &buf) orelse return error.NothingSent;
+    try std.testing.expectEqualSlices(u8, "ABCD", buf[0..bulk_len]);
+    try std.testing.expect(hs.dmaRequestActive(0));
+
+    // D1FIFO RX with DREQE + DCLRM
+    hs.write(at(regs.reg.d1fifosel), 2, (regs.dfifo.mbw_16 << regs.dfifo.mbw_shift) | regs.dfifo.dreqe | regs.dfifo.dclrm | 2);
+    try std.testing.expect(!hs.dmaRequestActive(1));
+    try std.testing.expect(peer.bulkOut(2, "HI"));
+    try std.testing.expect(hs.dmaRequestActive(1));
+    try std.testing.expectEqual(@as(u32, 0x4948), hs.read(at(regs.reg.d1fifo), 2));
+    try std.testing.expect(!hs.dmaRequestActive(1));
+}
+
+test "USBHS Host mode latches INTSTS1 ATTCH/DTCH and asserts DREQE DMA request on armed pipe" {
+    var host = broughtUp();
+    host.write(at(regs.reg.intenb1), 2, regs.int1.attch | regs.int1.dtch);
+    try std.testing.expect(!host.interruptLine());
+    host.attachDevice();
+    try std.testing.expect(host.read(at(regs.reg.intsts1), 2) & regs.int1.attch != 0);
+    try std.testing.expect(host.interruptLine());
+    host.write(at(regs.reg.intsts1), 2, ~@as(u32, regs.int1.attch));
+    try std.testing.expect(!host.interruptLine());
+
+    // Arm OUT PIPE1 on D0FIFO with DREQE
+    host.write(at(regs.reg.pipesel), 2, 1);
+    host.write(at(regs.reg.pipecfg), 2, regs.pipe.dir_transmit | 2);
+    host.write(at(regs.reg.pipemaxp), 2, 64);
+    host.write(at(regs.reg.pipectr), 2, regs.pipe.pid_buf);
+    host.write(at(regs.reg.d0fifosel), 2, (regs.dfifo.mbw_16 << regs.dfifo.mbw_shift) | regs.dfifo.dreqe | 1);
+    try std.testing.expect(host.dmaRequestActive(0));
+
+    // Detach latches DTCH
+    host.detachDevice();
+    try std.testing.expect(host.read(at(regs.reg.intsts1), 2) & regs.int1.dtch != 0);
+    try std.testing.expect(host.interruptLine());
 }

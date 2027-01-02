@@ -72,6 +72,11 @@ pub const Phy = struct {
         return self.syscfg & regs.syscfg.dcfm != 0;
     }
 
+    /// HSE: high-speed operation enable for chirp negotiation.
+    pub fn hsEnabled(self: *const Phy) bool {
+        return self.syscfg & regs.syscfg.hse != 0;
+    }
+
     /// CNEN: the single-ended receiver that turns the differential pair into
     /// something the controller can read a line state off. Both roles.
     pub fn receiving(self: *const Phy) bool {
@@ -118,7 +123,7 @@ pub const Phy = struct {
         self.syscfg = value & ~regs.syscfg.scke;
         if (!self.powered()) {
             self.speed = .none;
-            self.dvstctr0 &= ~regs.port.uact;
+            self.dvstctr0 &= ~(regs.port.uact | regs.port.uact_hw);
         }
     }
 

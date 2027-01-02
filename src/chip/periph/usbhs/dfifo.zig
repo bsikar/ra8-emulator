@@ -37,6 +37,11 @@ const DataPort = struct {
         return self.sel & regs.dfifo.dclrm != 0;
     }
 
+    /// DREQE: DMA/DTC transfer request output enable for this data port.
+    pub fn dmaEnabled(self: *const DataPort) bool {
+        return self.sel & regs.dfifo.dreqe != 0;
+    }
+
     /// The access width MBW asks for, in bytes. An MBW the part does not
     /// have leaves the port answering nothing.
     pub fn width(self: *const DataPort) ?u3 {
@@ -132,6 +137,12 @@ pub const Ports = struct {
             total += port.refusals();
         }
         return total;
+    }
+
+    /// True when data port `which` is aimed at a pipe and has DREQE set.
+    pub fn dmaEnabled(self: *const Ports, which: u32) bool {
+        if (which >= self.ports.len) return false;
+        return self.ports[which].aimed and self.ports[which].dmaEnabled();
     }
 
     pub fn quiet(self: *const Ports) bool {
