@@ -411,6 +411,22 @@ test "the block on the bus carries the page's own refusal" {
     try std.testing.expectEqual(test_page.ready, block.readFn(block.context, mrcps, 4));
 }
 
+fn testReadByte(view: anytype, address: u32) !u8 {
+    var b: [1]u8 = undefined;
+    try view.read(address, &b);
+    return b[0];
+}
+
+fn testWriteByte(view: anytype, address: u32, value: u8) !void {
+    try view.write(address, &.{value});
+}
+
+fn testWriteHalf(view: anytype, address: u32, value: u16) !void {
+    var b: [2]u8 = undefined;
+    std.mem.writeInt(u16, &b, value, .little);
+    try view.write(address, &b);
+}
+
 test "Code-MRAM guest writes are gated across Store, BoardBus, DirectMemory, and FastBus" {
     var store = try test_Store.init(null);
     defer store.deinit();
@@ -443,49 +459,49 @@ test "Code-MRAM guest writes are gated across Store, BoardBus, DirectMemory, and
 
     try view.writeWord(target_s, 0x1111_2222);
     try std.testing.expectEqual(@as(u32, 0xDDCC_BBAA), try view.readWord(target_s));
-    try std.testing.expectEqual(@as(u8, test_page.ready | code.bit.prgerrc), try view.readByte(mrcps));
+    try std.testing.expectEqual(@as(u8, test_page.ready | code.bit.prgerrc), try testReadByte(view, mrcps));
     try std.testing.expectEqual(target_s, try view.readWord(mrcpea));
     try std.testing.expectEqual(@as(u32, 1), unit.code.blocked_writes);
 
-    try view.writeByte(mrcps, code.bit.mrcps_errors);
-    try std.testing.expectEqual(@as(u8, test_page.ready), try view.readByte(mrcps));
+    try testWriteByte(view, mrcps, code.bit.mrcps_errors);
+    try std.testing.expectEqual(@as(u8, test_page.ready), try testReadByte(view, mrcps));
 
-    try view.writeHalf(mrcpc0, 0x8601);
+    try testWriteHalf(view, mrcpc0, 0x8601);
     try view.writeWord(target_s, 0xCAFE_BABE);
     try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), try view.readWord(target_s));
-    try std.testing.expectEqual(@as(u8, 0), try view.readByte(mrcps));
-    try view.writeHalf(mrcflr, 0xC301);
-    try std.testing.expectEqual(@as(u8, test_page.ready), try view.readByte(mrcps));
+    try std.testing.expectEqual(@as(u8, 0), try testReadByte(view, mrcps));
+    try testWriteHalf(view, mrcflr, 0xC301);
+    try std.testing.expectEqual(@as(u8, test_page.ready), try testReadByte(view, mrcps));
     try std.testing.expectEqual(@as(u16, 0), try view.readHalf(mrcflr));
-    try view.writeHalf(mrcpc0, 0x8600);
+    try testWriteHalf(view, mrcpc0, 0x8600);
 
-    try view.writeHalf(mrcbprot0, 0x8800);
-    try view.writeHalf(mrcpc0, 0x8601);
+    try testWriteHalf(view, mrcbprot0, 0x8800);
+    try testWriteHalf(view, mrcpc0, 0x8601);
     try view.writeWord(target_s, 0x0000_0000);
     try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), try view.readWord(target_s));
-    try std.testing.expectEqual(@as(u8, test_page.ready | code.bit.prgerrc), try view.readByte(mrcps));
+    try std.testing.expectEqual(@as(u8, test_page.ready | code.bit.prgerrc), try testReadByte(view, mrcps));
     try std.testing.expectEqual(target_s, try view.readWord(mrcpea));
-    try view.writeByte(mrcps, code.bit.prgerrc);
+    try testWriteByte(view, mrcps, code.bit.prgerrc);
 
-    try view.writeHalf(mrcbprot0, 0x8801);
+    try testWriteHalf(view, mrcbprot0, 0x8801);
     try view.writeWord(target_ns, 0x55AA_55AA);
     try std.testing.expectEqual(@as(u32, 0x55AA_55AA), try view.readWord(target_s));
-    try view.writeHalf(mrcflr, 0xC301);
-    try view.writeHalf(mrcpc0, 0x8600);
+    try testWriteHalf(view, mrcflr, 0xC301);
+    try testWriteHalf(view, mrcpc0, 0x8600);
 
-    try view.writeHalf(mrcpc1, 0x6801);
+    try testWriteHalf(view, mrcpc1, 0x6801);
     try view.writeWord(target_ns, 0xDEAD_BEEF);
     try std.testing.expectEqual(@as(u32, 0x55AA_55AA), try view.readWord(target_s));
-    try std.testing.expectEqual(@as(u8, test_page.ready | code.bit.prgerrc), try view.readByte(mrcps));
+    try std.testing.expectEqual(@as(u8, test_page.ready | code.bit.prgerrc), try testReadByte(view, mrcps));
     try std.testing.expectEqual(target_ns, try view.readWord(mrcpea));
-    try view.writeByte(mrcps, code.bit.prgerrc);
+    try testWriteByte(view, mrcps, code.bit.prgerrc);
 
     try view.writeWord(target_s, 0xDEAD_BEEF);
     try std.testing.expectEqual(@as(u32, 0xDEAD_BEEF), try view.readWord(target_s));
-    try view.writeHalf(mrcflr, 0xC301);
+    try testWriteHalf(view, mrcflr, 0xC301);
 
-    try view.writeHalf(mrcbprot1, 0x4400);
+    try testWriteHalf(view, mrcbprot1, 0x4400);
     try view.writeWord(target_s, 0x9999_9999);
     try std.testing.expectEqual(@as(u32, 0xDEAD_BEEF), try view.readWord(target_s));
-    try std.testing.expectEqual(@as(u8, test_page.ready | code.bit.prgerrc), try view.readByte(mrcps));
+    try std.testing.expectEqual(@as(u8, test_page.ready | code.bit.prgerrc), try testReadByte(view, mrcps));
 }
