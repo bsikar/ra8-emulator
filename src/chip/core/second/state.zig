@@ -33,7 +33,12 @@ pub const State = struct {
     /// releases it.
     wiring: ?Wiring = null,
     resets_seen: u32 = 0,
+    /// CPU1 is held in reset (initial reset or after a system reset) until released.
     held: bool = false,
+    /// CPU1 is live-stalled by `CPU1WAITCR.CPUWAIT == 1` after release.
+    /// Distinct from `held`: clearing `CPUWAIT` resumes live execution without
+    /// calling `leaveReset()` or resetting from `INITVTOR`.
+    wait_stalled: bool = false,
     restarts: u32 = 0,
     /// Set when CPU1 leaves reset and its registers still need the reset
     /// vector; whoever runs CPU1's instructions clears it.
@@ -51,8 +56,12 @@ pub const State = struct {
         return rate.turn(round, word);
     }
 
-    /// Whether CPU1 sits in reset after a system reset. Once CPU0 releases
-    /// it, its VTOR is primed through `memory` and it is marked unvectored.
+    /// Whether CPU1 sits in reset after a system reset (or initial hold). Once
+    /// CPU0 releases it (`ACTCSR.ACT == 1` and `CPUWAIT == 0`), its VTOR is
+    /// primed through `memory` and it is marked unvectored.
+    ///
+    /// Live `CPU1WAITCR.CPUWAIT` stall state is tracked separately in
+    /// `wait_stalled` so pausing and resuming CPU1 never resets it.
     pub fn heldInReset(self: *State, memory: Guest) bool {
         const wiring = self.wiring orelse return self.held;
         if (wiring.reboot.*) |pending| {
@@ -60,17 +69,23 @@ pub const State = struct {
                 self.resets_seen = pending.performed;
                 self.held = true;
             }
-        } else if (!wiring.hold_while_gated) {
-            return self.held;
         }
         if (wiring.hold_while_gated and !wiring.releaseRunning()) self.held = true;
         if (self.held and wiring.releaseRunning()) self.leaveReset(memory, wiring.releaseInitVtor());
+        self.wait_stalled = !self.held and wiring.releaseWaitStalled();
         return self.held;
+    }
+
+    /// True when CPU1 cannot execute instructions this turn: either held in
+    /// reset (`held`) or live-paused by `CPU1WAITCR.CPUWAIT` (`wait_stalled`).
+    pub fn paused(self: *State, memory: Guest) bool {
+        return self.heldInReset(memory) or self.wait_stalled;
     }
 
     fn leaveReset(self: *State, memory: Guest, initvtor: u32) void {
         const base = if (initvtor != 0) initvtor else self.vector_base;
         self.held = false;
+        self.wait_stalled = false;
         self.restarts +%= 1;
         self.unvectored = true;
         self.vector_base = base;
@@ -106,6 +121,76 @@ test "leaveReset records a fault when seeding VTOR fails" {
     try std.testing.expect(state.fault != null);
     try std.testing.expectEqual(@as(u32, 0x0200_0000), state.fault.?.pc);
     try std.testing.expectEqualStrings("Unmapped", state.fault.?.detail);
+}
+
+test "CPU1WAITCR stalls and resumes live without resetting CPU1 from INITVTOR" {
+    const cpu_ctrl = chip_root.periph.cpu_ctrl;
+    const registry = chip_root.periph.registry;
+    const reboot = chip_root.core.reboot;
+    const CoreWindows = chip_root.core.windows.CoreWindows;
+    const Hooks = struct {
+        fn onPrime(_: *anyopaque, _: Guest, _: CoreWindows) anyerror!void {}
+        fn onReset(_: *anyopaque) void {}
+    };
+
+    var store = try chip_root.core.cpu.memory.store.Store.init(null);
+    defer store.deinit();
+    const memory: Guest = .{ .store = &store };
+
+    var bus = registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    const div: u16 = 0;
+    var rb_storage: reboot.Reboot = .{};
+    var rb: ?*reboot.Reboot = &rb_storage;
+    var ctrl: cpu_ctrl.CpuCtrl = .{};
+    var slot: ?Guest = null;
+    var dummy: u8 = 0;
+    const w: Wiring = .{
+        .bus = &bus,
+        .dividers = &div,
+        .reboot = &rb,
+        .release = &ctrl,
+        .cpu1 = &slot,
+        .context = &dummy,
+        .primeFn = Hooks.onPrime,
+        .resetFn = Hooks.onReset,
+    };
+
+    var state: test_State = .{ .wiring = w, .held = true };
+
+    // Held in reset until ACTCSR.ACT == 1 and CPUWAIT == 0.
+    ctrl.write(cpu_ctrl.win_base + cpu_ctrl.regs.initvtor, 4, 0x2200_0400);
+    ctrl.write(cpu_ctrl.win_base + cpu_ctrl.regs.waitcr, 1, cpu_ctrl.bits.cpuwait);
+    ctrl.write(cpu_ctrl.win_base + cpu_ctrl.regs.actcsr, 2, cpu_ctrl.key.value | cpu_ctrl.bits.actreq);
+    try std.testing.expect(state.paused(memory));
+    try std.testing.expect(state.held);
+    try std.testing.expect(!state.wait_stalled);
+    try std.testing.expectEqual(@as(u32, 0), state.restarts);
+
+    // Clearing CPUWAIT completes the initial release once.
+    ctrl.write(cpu_ctrl.win_base + cpu_ctrl.regs.waitcr, 1, 0);
+    try std.testing.expect(!state.paused(memory));
+    try std.testing.expect(!state.held);
+    try std.testing.expect(!state.wait_stalled);
+    try std.testing.expect(state.unvectored);
+    try std.testing.expectEqual(@as(u32, 1), state.restarts);
+    state.unvectored = false;
+
+    // Live halt via CPU1WAITCR = 1 stalls without re-entering reset.
+    ctrl.write(cpu_ctrl.win_base + cpu_ctrl.regs.waitcr, 1, cpu_ctrl.bits.cpuwait);
+    try std.testing.expect(state.paused(memory));
+    try std.testing.expect(!state.held);
+    try std.testing.expect(state.wait_stalled);
+    try std.testing.expect(!state.unvectored);
+    try std.testing.expectEqual(@as(u32, 1), state.restarts);
+
+    // Clearing CPU1WAITCR = 0 resumes without calling leaveReset.
+    ctrl.write(cpu_ctrl.win_base + cpu_ctrl.regs.waitcr, 1, 0);
+    try std.testing.expect(!state.paused(memory));
+    try std.testing.expect(!state.held);
+    try std.testing.expect(!state.wait_stalled);
+    try std.testing.expect(!state.unvectored);
+    try std.testing.expectEqual(@as(u32, 1), state.restarts);
 }
 
 test {

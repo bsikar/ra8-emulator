@@ -104,7 +104,7 @@ fn finishCpu0Phase(saved: *scheduler.State, edge: boundary.Boundary) session.Err
     const pair = edge.pair orelse return closeBoard(saved, edge);
     const carry = saved.stretch.carry;
     const inactive = carry == 0 or pair.second.state.fault != null or
-        pair.second.state.heldInReset(pair.core.memory) or
+        pair.second.state.paused(pair.core.memory) or
         pair.second.state.turn(carry) == 0;
     if (!inactive) return;
     pair.openTurn(carry, chip.periph.clocks.timebase.default_hz);

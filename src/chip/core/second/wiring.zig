@@ -71,6 +71,14 @@ pub const Wiring = struct {
         return self.release.running();
     }
 
+    /// True while CPU1 is live-stalled via `CPU1WAITCR.CPUWAIT` (RA8D2/RA8P1).
+    /// Separate from `releaseRunning` so asserting `CPUWAIT` after release
+    /// pauses fetch/execution without resetting CPU1 from `INITVTOR`.
+    pub fn releaseWaitStalled(self: Wiring) bool {
+        if (self.custom_release != null) return false;
+        return self.release.waitStalled();
+    }
+
     pub fn releaseInitVtor(self: Wiring) u32 {
         if (self.custom_release) |rel| return rel.initvtor();
         return self.release.initvtor;

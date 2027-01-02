@@ -308,3 +308,83 @@ test "CPU VTOR regression: CPU1 re-release restores the configured guest VTOR" {
 test "CPU VTOR regression: repeated zero-slot CPU1 re-release restores guest VTOR" {
     try rerelease(true);
 }
+
+test "RA8EMU-1766: CPU1WAITCR live halt and resume preserves PC and registers without reset" {
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    var store0 = try Store.init(null);
+    defer store0.deinit();
+    const cpu0: Guest = .{ .store = &store0 };
+    try ra8.board.wiring.attachBlocks(&board, cpu0);
+
+    // Build a small CPU1 image:
+    //   0x0: ADDS r0, #1   (0x3001)
+    //   0x2: B -2          (0xE7FD)  -> loops on ADDS r0, #1 forever
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "tests/fixtures/trustzone/cpu1_pingpong_ipc_cpu1.elf", std.testing.allocator, .limited(1 << 20));
+    defer std.testing.allocator.free(bytes);
+    const image = try ra8.board.image.load.read(try ra8.board.image.elf.Image.init(bytes));
+    var driver: Driver = undefined;
+    try driver.open(ra8.board.wiring.cpu1(&board), image.image(), cpu0);
+    defer driver.close();
+
+    // Place our counter program at `code` and point a 128-byte aligned vector table at it.
+    try driver.guest().writeWord(vectors, stack);
+    try driver.guest().writeWord(vectors + 4, code | 1);
+    const prog = [_]u16{ 0x3001, 0xE7FD };
+    for (prog, 0..) |half, i| {
+        var raw: [2]u8 = undefined;
+        std.mem.writeInt(u16, &raw, half, .little);
+        try driver.guest().write(code + @as(u32, @intCast(2 * i)), &raw);
+    }
+
+    var reboot: ra8.chip.core.reboot.Reboot = .{};
+    board.reboot = &reboot;
+    const ctrl = ra8.chip.periph.cpu_ctrl;
+
+    // Simulate a system reset so CPU1 starts held in reset.
+    reboot.performed += 1;
+    board.second_core.reset();
+    driver.round(4);
+    try std.testing.expect(driver.second.state.held);
+    try std.testing.expectEqual(@as(u32, 0), driver.second.state.restarts);
+
+    // Release CPU1 from `vectors` with ACTCSR = 0xA501 and CPU1WAITCR = 0.
+    board.bus.write(ctrl.win_base + ctrl.regs.initvtor, 4, vectors);
+    board.bus.write(ctrl.win_base + ctrl.regs.waitcr, 1, 0);
+    board.bus.write(ctrl.win_base + ctrl.regs.actcsr, 2, ctrl.key.value | ctrl.bits.actreq);
+
+    // Run 6 instructions (3 loop iterations -> r0 == 3).
+    driver.round(6);
+    try std.testing.expect(!driver.second.state.held);
+    try std.testing.expect(!driver.second.state.wait_stalled);
+    try std.testing.expectEqual(@as(u32, 1), driver.second.state.restarts);
+    const r0_before_halt = driver.core.cpu.regs.low[0];
+    const pc_before_halt = driver.core.cpu.regs.pc;
+    const ran_before_halt = driver.second.state.ran;
+    const turns_before_halt = driver.second.state.turns;
+    try std.testing.expect(r0_before_halt >= 3);
+
+    // Halt CPU1 via CPU1WAITCR = 1 (ra8_cpu1_halt): must stall without resetting.
+    board.bus.write(ctrl.win_base + ctrl.regs.waitcr, 1, ctrl.bits.cpuwait);
+    driver.round(20);
+    driver.round(20);
+    try std.testing.expect(!driver.second.state.held);
+    try std.testing.expect(driver.second.state.wait_stalled);
+    try std.testing.expect(!driver.second.state.unvectored);
+    try std.testing.expectEqual(@as(u32, 1), driver.second.state.restarts);
+    try std.testing.expectEqual(r0_before_halt, driver.core.cpu.regs.low[0]);
+    try std.testing.expectEqual(pc_before_halt, driver.core.cpu.regs.pc);
+    try std.testing.expectEqual(ran_before_halt, driver.second.state.ran);
+    try std.testing.expectEqual(turns_before_halt, driver.second.state.turns);
+
+    // Resume CPU1 via CPU1WAITCR = 0: must continue from paused r0/PC without reset.
+    board.bus.write(ctrl.win_base + ctrl.regs.waitcr, 1, 0);
+    driver.round(6);
+    try std.testing.expect(!driver.second.state.held);
+    try std.testing.expect(!driver.second.state.wait_stalled);
+    try std.testing.expect(!driver.second.state.unvectored);
+    try std.testing.expectEqual(@as(u32, 1), driver.second.state.restarts);
+    try std.testing.expectEqual(r0_before_halt + 3, driver.core.cpu.regs.low[0]);
+    try std.testing.expectEqual(ran_before_halt + 6, driver.second.state.ran);
+    try std.testing.expectEqual(turns_before_halt + 1, driver.second.state.turns);
+}

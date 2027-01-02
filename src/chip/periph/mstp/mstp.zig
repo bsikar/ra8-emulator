@@ -41,9 +41,14 @@ pub const win_span: u32 = 0x14;
 /// MSTPCRA..MSTPCRE.
 pub const reg_count: u32 = 5;
 
-/// Reset values (HUM Ch 11.2.6 p 443). MSTPCRA keeps SRAM0..3 (bits 0..3)
-/// running because the stack lives there; everything else resets stopped.
-const reset_a: u32 = 0xFFFF_FFF0;
+/// Reset values (RA8D2 HUM R01UH1065EJ0130 §11.2.6 p 443; RA8P1 HUM
+/// R01UH1064EJ0130):
+/// - RA8D2: SRAM0..3 (`MSTPA0..3`) and DMAC0/DTC0, DMAC1/DTC1 (`MSTPA22..23`)
+///   are active out of reset (`0xFF3F_FFF0`).
+/// - RA8P1: 2-bank SRAM0..1 (`MSTPA0..1`) and DMAC0/DTC0, DMAC1/DTC1
+///   (`MSTPA22..23`) are active out of reset (`0xFF3F_FFFC`); `MSTPA2..3` stay 1.
+pub const reset_a: u32 = 0xFF3F_FFF0;
+pub const reset_a_ra8p1: u32 = 0xFF3F_FFFC;
 pub const reset_rest: u32 = 0xFFFF_FFFF;
 
 /// A module-stop id packed the way the firmware's own header packs it:
@@ -52,11 +57,16 @@ fn id(register: u16, bit: u16) u16 {
     return (register << 8) | bit;
 }
 
+const reg_a: u16 = 0;
 const reg_b: u16 = 1;
 const reg_c: u16 = 2;
 const reg_d: u16 = 3;
 const reg_e: u16 = 4;
 const gpt_base: u32 = 0x4032_2000;
+const npu_base: u32 = 0x4014_0000;
+
+// MSTPCRA, RA8P1 HUM (R01UH1064EJ0130): Ethos-U55 NPU is bit 16 (MSTPA16).
+const ids_npu = [_]u16{id(reg_a, 16)};
 
 // MSTPCRB, HUM 11.2.7 p 444-445: SCI0..SCI9 are bits 31 down to 22.
 const ids_sci = [_]u16{
@@ -143,19 +153,28 @@ const families = [_]Family{
     .{ .base = 0x4044_4000, .stride = 0x104, .ids = &ids_drw, .name = "DRW" },
 };
 
+/// RA8P1-only MSTP-gated peripherals (Ethos-U55 NPU on `MSTPA16`).
+const ra8p1_families = [_]Family{
+    .{ .base = npu_base, .stride = 0x1000, .ids = &ids_npu, .name = "NPU" },
+};
+
 const Owner = struct {
     family: *const Family,
     index: usize,
 };
 
-fn ownerOf(address: u32) ?Owner {
-    for (&families) |*family| {
+fn ownerIn(table: []const Family, address: u32) ?Owner {
+    for (table) |*family| {
         const offset = @as(u64, address) -% family.base;
         if (address >= family.base and offset < family.span()) {
             return .{ .family = family, .index = @intCast(offset / family.stride) };
         }
     }
     return null;
+}
+
+fn ownerOf(address: u32) ?Owner {
+    return ownerIn(&families, address);
 }
 
 /// The MSTPCRA..E shadow, the gate it implies, and what the gate dropped.
@@ -181,6 +200,8 @@ pub const Mstp = struct {
     dropped: drops.Log = .{},
     /// Selects RA8E1 per-channel GPT0..5 bits (MSTPE31..26).
     ra8e1: bool = false,
+    /// Selects RA8P1 2-bank SRAM MSTPCRA reset and Ethos-U55 NPU `MSTPA16` gate.
+    ra8p1: bool = false,
 
     pub fn reset(self: *Mstp) void {
         const attribution = self.attribution;
@@ -193,11 +214,25 @@ pub const Mstp = struct {
         };
     }
 
+    /// RA8P1 reset defaults (`R01UH1064EJ0130`): `MSTPCRA = 0xFF3F_FFFC`
+    /// (SRAM0..1 and DMAC0/DTC0, DMAC1/DTC1 active; NPU gated on `MSTPA16`).
+    pub fn resetRa8p1(self: *Mstp) void {
+        self.reset();
+        self.regs[0] = reset_a_ra8p1;
+        self.ra8p1 = true;
+    }
+
     /// RA8E1 reset defaults (`R01UH1129EJ0110` §10.2.1): `MSTPCRA = 0xFFB7_7FFC`.
     pub fn resetRa8e1(self: *Mstp) void {
         self.reset();
         self.regs[0] = 0xFFB7_7FFC;
         self.ra8e1 = true;
+    }
+
+    fn ownerFor(self: *const Mstp, address: u32) ?Owner {
+        if (ownerOf(address)) |owner| return owner;
+        if (self.ra8p1) return ownerIn(&ra8p1_families, address);
+        return null;
     }
 
     fn packedId(self: *const Mstp, owner: Owner) ?u16 {
@@ -209,7 +244,7 @@ pub const Mstp = struct {
     /// family covers is never stopped, so an ungated or unported block answers
     /// exactly as it did before this slice.
     pub fn stopped(self: *const Mstp, address: u32) bool {
-        const owner = ownerOf(address) orelse return false;
+        const owner = self.ownerFor(address) orelse return false;
         const packed_id = self.packedId(owner) orelse return false;
         const register = packed_id >> 8;
         const bit: u5 = @intCast(packed_id & 0x1F);
@@ -219,7 +254,7 @@ pub const Mstp = struct {
 
     /// Record an access the gate dropped, so the end of the run can say so.
     pub fn note(self: *Mstp, address: u32, access: periph.Access) void {
-        const name = if (ownerOf(address)) |owner| owner.family.name else "-";
+        const name = if (self.ownerFor(address)) |owner| owner.family.name else "-";
         self.last_gated = name;
         switch (access) {
             .read => {
@@ -379,11 +414,12 @@ const sci1 = 0x4035_8100;
 
 const gpt7 = 0x4032_2700;
 
-test "every peripheral but the SRAM bits starts stopped" {
+test "every peripheral but the RA8D2 active MSTPCRA bits starts stopped" {
     const modules = test_Mstp{};
     try std.testing.expect(modules.stopped(sci0));
     try std.testing.expect(modules.stopped(gpt7));
-    try std.testing.expectEqual(@as(u32, 0xFFFF_FFF0), modules.regs[0]);
+    try std.testing.expectEqual(@as(u32, 0xFF3F_FFF0), modules.regs[0]);
+    try std.testing.expect(!modules.stopped(npu_base));
 }
 
 test "clearing a bit ungates exactly one instance" {
@@ -470,6 +506,11 @@ test "no two families overlap" {
             const left_end = left.base + left.span();
             const right_end = right.base + right.span();
             try std.testing.expect(left.base >= right_end or right.base >= left_end);
+        }
+        for (&ra8p1_families) |*extra| {
+            const left_end = left.base + left.span();
+            const extra_end = extra.base + extra.span();
+            try std.testing.expect(left.base >= extra_end or extra.base >= left_end);
         }
     }
 }
@@ -601,4 +642,49 @@ test "resetRa8e1 preserves attribution, bus, and octa wiring and out-of-range ac
     try std.testing.expectEqual(&bus, unit.bus.?);
     try std.testing.expectEqual(@as(u32, 0), unit.readReg(win_base - 1, 4));
     unit.applyWrite(win_base - 1, 4, 0xFFFF_FFFF);
+}
+
+test "resetRa8p1 sets 2-bank MSTPCRA defaults and gates Ethos-U55 NPU on MSTPA16" {
+    var attr = pscu.Unit{};
+    var bus = test_periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var modules = test_Mstp{};
+    modules.attribution = &attr;
+    modules.bus = &bus;
+
+    modules.resetRa8p1();
+    try std.testing.expectEqual(@as(u32, 0xFF3F_FFFC), modules.regs[0]);
+    try std.testing.expectEqual(&attr, modules.attribution.?);
+    try std.testing.expectEqual(&bus, modules.bus.?);
+
+    // NPU window 0x4014_0000..0x4014_0FFF is gated by MSTPA16 on RA8P1.
+    try std.testing.expect(modules.stopped(npu_base));
+    try std.testing.expect(modules.stopped(npu_base + 0x0FFC));
+    try std.testing.expect(!modules.stopped(npu_base + 0x1000));
+
+    try bus.add(modules.block());
+    bus.gate = modules.gate();
+
+    // Accesses while MSTPA16 == 1 are dropped and attributed to NPU.
+    bus.write(npu_base + 0x010, 4, 0x1234_5678);
+    try std.testing.expectEqual(@as(u32, 0), bus.read(npu_base, 4));
+    try std.testing.expectEqual(@as(u32, 1), modules.gated_reads);
+    try std.testing.expectEqual(@as(u32, 1), modules.gated_writes);
+    try std.testing.expectEqualStrings("NPU", modules.last_gated);
+    try std.testing.expect(modules.verdict().anyStopped());
+
+    // Clearing MSTPA16 ungates both Secure and Non-secure NPU views.
+    bus.write(test_win_base, 4, reset_a_ra8p1 & ~(@as(u32, 1) << 16));
+    try std.testing.expect(!modules.stopped(npu_base));
+    try std.testing.expect(!modules.verdict().anyStopped());
+    try std.testing.expect(modules.verdict().anyProbed());
+
+    bus.write(npu_base + 0x010, 4, 0xCAFE_BABE);
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), bus.read(npu_base + 0x010, 4));
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), bus.read(npu_base + test_periph.ns_offset + 0x010, 4));
+
+    // Re-setting MSTPA16 re-gates the NPU.
+    bus.write(test_win_base, 4, reset_a_ra8p1);
+    try std.testing.expect(modules.stopped(npu_base));
+    try std.testing.expectEqual(@as(u32, 0), bus.read(npu_base + 0x010, 4));
 }
