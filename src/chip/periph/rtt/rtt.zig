@@ -58,7 +58,13 @@ pub const cadence = struct {
     pub const drain: u32 = 4096;
     /// Per-channel host staging capacity for down-buffer bytes queued prior to
     /// control-block discovery or while a target down-buffer ring is full.
-    pub const down_queue: usize = 256;
+    pub const down_queue: usize = 64;
+    /// Up-buffer channels with dedicated line assemblers (`0..max_line_channels - 1`).
+    /// Higher up-channels (`4..limits.max_up - 1`) still drain and advance `RdOff`.
+    pub const max_line_channels: usize = 4;
+    /// Down-buffer channels with pre-discovery / backpressure staging queues
+    /// (`0..max_queued_down - 1`). Higher down-channels still write directly.
+    pub const max_queued_down: usize = 4;
 };
 
 /// Fixed-capacity FIFO queue holding host-to-target bytes waiting for space in
@@ -107,14 +113,14 @@ pub const Rtt = struct {
     memory: ?Guest = null,
     /// Up-buffer channel 0 line assembler.
     line: text.Line = .{},
-    /// Up-buffer channels `1..limits.max_up - 1` line assemblers.
-    extra_lines: [block.limits.max_up - 1]text.Line = @splat(.{}),
+    /// Up-buffer channels `1..cadence.max_line_channels - 1` line assemblers.
+    extra_lines: [cadence.max_line_channels - 1]text.Line = @splat(.{}),
     /// Per-channel drained byte totals (`0..limits.max_up - 1`).
     channel_drained: [block.limits.max_up]u32 = @splat(0),
     /// Per-channel host-to-target written byte totals (`0..limits.max_down - 1`).
     channel_down_written: [block.limits.max_down]u32 = @splat(0),
     /// Per-channel host staging queues for down-buffer bytes waiting to flush.
-    down_queues: [block.limits.max_down]DownQueue = @splat(.{}),
+    down_queues: [cadence.max_queued_down]DownQueue = @splat(.{}),
     /// The control block, once a scan has validated one.
     found: ?u32 = null,
     /// Up- and down-buffer counts observed on the live control block.
@@ -135,8 +141,6 @@ pub const Rtt = struct {
     off_ram: u32 = 0,
     /// Descriptors read mid-update, left for the next tick.
     skipped: u32 = 0,
-    stage: [cadence.step + block.id.len]u8 = @splat(0),
-    segment: [cadence.drain]u8 = @splat(0),
 
     /// One chunk boundary: scan until a block turns up, drain all active
     /// up-buffers, and flush any queued down-buffer input.
@@ -165,36 +169,40 @@ pub const Rtt = struct {
     pub fn pushDown(self: *Rtt, channel: u32, bytes: []const u8) usize {
         if (channel >= block.limits.max_down or bytes.len == 0) return 0;
         var accepted: usize = 0;
+        const queued = channel < cadence.max_queued_down;
         if (self.memory) |memory| {
             if (self.found) |at| {
-                self.flushDownChannel(memory, at, channel);
-                if (self.down_queues[channel].empty()) {
+                if (queued) self.flushDownChannel(memory, at, channel);
+                if (!queued or self.down_queues[channel].empty()) {
                     const wrote = self.writeDownToTarget(memory, at, channel, bytes);
                     accepted += wrote;
                     if (accepted == bytes.len) return accepted;
                 }
             }
         }
-        accepted += self.down_queues[channel].push(bytes[accepted..]);
+        if (queued) {
+            accepted += self.down_queues[channel].push(bytes[accepted..]);
+        }
         return accepted;
     }
 
     /// Number of host bytes currently queued waiting to flush into `aDown[channel]`.
     pub fn pendingDown(self: *const Rtt, channel: u32) usize {
-        if (channel >= block.limits.max_down) return 0;
+        if (channel >= cadence.max_queued_down) return 0;
         return self.down_queues[channel].len;
     }
 
-    /// Line assembler for up-buffer `channel` (`0..limits.max_up - 1`).
+    /// Line assembler for up-buffer `channel` (`0..cadence.max_line_channels - 1`).
     pub fn channelLine(self: *const Rtt, channel: u32) ?*const text.Line {
         if (channel == 0) return &self.line;
-        if (channel < block.limits.max_up) return &self.extra_lines[channel - 1];
+        if (channel < cadence.max_line_channels) return &self.extra_lines[channel - 1];
         return null;
     }
 
-    fn channelLineMut(self: *Rtt, channel: u32) *text.Line {
+    fn channelLineMut(self: *Rtt, channel: u32) ?*text.Line {
         if (channel == 0) return &self.line;
-        return &self.extra_lines[channel - 1];
+        if (channel < cadence.max_line_channels) return &self.extra_lines[channel - 1];
+        return null;
     }
 
     /// Total bytes drained from up-buffer `channel`.
@@ -234,6 +242,7 @@ pub const Rtt = struct {
     /// holds candidate starts: the overlap completes a block beginning inside
     /// this step, and the next step owns anything beginning in it.
     fn scanWindow(self: *Rtt, memory: Guest, base: u32, size: u32) bool {
+        var stage: [cadence.step + block.id.len]u8 = undefined;
         var offset: u32 = 0;
         while (offset < size) : (offset += cadence.step) {
             var want: u32 = cadence.step + block.id.len;
@@ -241,8 +250,8 @@ pub const Rtt = struct {
             if (want < block.id.len) return false;
             const starts = @min(cadence.step, want - block.id.len + 1);
             const at = base + offset;
-            memory.read(at, self.stage[0..want]) catch return false;
-            if (self.match(memory, at, self.stage[0..want], starts)) return true;
+            memory.read(at, stage[0..want]) catch return false;
+            if (self.match(memory, at, stage[0..want], starts)) return true;
         }
         return false;
     }
@@ -312,21 +321,23 @@ pub const Rtt = struct {
     fn drainChannel(self: *Rtt, memory: Guest, at: u32, channel: u32, up: block.Up) void {
         const pending = up.pending();
         if (pending == 0) return;
+        var segment: [cadence.drain]u8 = undefined;
         const want = @min(pending, cadence.drain);
-        const got = self.take(memory, up, want);
+        const got = take(memory, up, want, &segment);
         if (got == 0) return;
         const advanced = (up.read + got) % up.size;
         memory.writeWord(at + block.layout.upOffset(channel) + block.layout.desc_read, advanced) catch return;
-        const target_line = self.channelLineMut(channel);
-        for (self.segment[0..got]) |byte| {
-            target_line.feed(byte);
+        if (self.channelLineMut(channel)) |target_line| {
+            for (segment[0..got]) |byte| {
+                target_line.feed(byte);
+            }
         }
         self.channel_drained[channel] +|= got;
         self.drained +|= got;
     }
 
     fn flushAllDown(self: *Rtt, memory: Guest, at: u32) void {
-        const max_ch = self.max_down_seen;
+        const max_ch = @min(self.max_down_seen, cadence.max_queued_down);
         if (max_ch == 0) return;
         var ch: u32 = 0;
         while (ch < max_ch) : (ch += 1) {
@@ -376,11 +387,11 @@ pub const Rtt = struct {
     }
 
     /// The ring, in at most two runs around the wrap.
-    fn take(self: *Rtt, memory: Guest, up: block.Up, want: u32) u32 {
+    fn take(memory: Guest, up: block.Up, want: u32, segment: *[cadence.drain]u8) u32 {
         const first = up.firstRun(want);
-        memory.read(up.buf + up.read, self.segment[0..first]) catch return 0;
+        memory.read(up.buf + up.read, segment[0..first]) catch return 0;
         if (want == first) return first;
-        memory.read(up.buf, self.segment[first..want]) catch return first;
+        memory.read(up.buf, segment[first..want]) catch return first;
         return want;
     }
 
