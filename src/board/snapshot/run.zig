@@ -129,6 +129,10 @@ pub fn Prepared(comptime B: type) type {
         pub fn commit(self: *@This(), stores: []const *Store, cores: []const *Cpu, board: *B) void {
             if (self.board) |*held| held.commit(board);
             for (stores, 0..) |store, index| if (self.memories[index]) |*one| one.commit(store);
+            if (@hasField(B, "tcm") and stores.len > 0) {
+                const pset = board_snap.boardDesc(board).memory.resolvedPeripherals();
+                if (pset == .ra8_dual or pset == .ra8e1) board.tcm.syncEnabled(stores[0]);
+            }
             if (self.fabric) |state| memory.commitFabric(stores[0], state);
             for (cores, 0..) |core, index| {
                 core.* = self.cores[index];

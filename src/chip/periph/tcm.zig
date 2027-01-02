@@ -79,9 +79,10 @@ pub const boundary_align_mask: u32 = ~@as(u32, 0x3FF);
 pub const Config = struct {
     itcm_bytes: u32 = memmap.itcm_max_bytes,
     dtcm_bytes: u32 = memmap.dtcm_max_bytes,
-    /// ITCM starts disabled at reset on EK-RA8D2/RA8P1 so reads at 0x0 fault
-    /// until firmware explicitly sets `ITCMCR.EN = 1`.
-    itcm_reset_enabled: bool = false,
+    /// ITCM and DTCM start enabled at reset on RA8D2/RA8P1 (Renesas HUM Sec 2.1.1)
+    /// so startup code can copy `.sram_text` into ITCM (`0x0000_0000`) and execute
+    /// it without first writing `ITCMCR`.
+    itcm_reset_enabled: bool = true,
     dtcm_reset_enabled: bool = true,
 };
 
@@ -121,7 +122,7 @@ pub const Tcm = struct {
     itcm_bytes: u32 = memmap.itcm_max_bytes,
     dtcm_bytes: u32 = memmap.dtcm_max_bytes,
     /// Live Cortex-M85 `ITCMCR` (`0xE001_E010`) and `DTCMCR` (`0xE001_E014`).
-    itcmcr: u32 = encodeCr(memmap.itcm_max_bytes, false),
+    itcmcr: u32 = encodeCr(memmap.itcm_max_bytes, true),
     dtcmcr: u32 = encodeCr(memmap.dtcm_max_bytes, true),
 
     /// Telemetry counters.
@@ -225,38 +226,65 @@ pub const Tcm = struct {
         };
     }
 
-    /// Map backing pages into `store` for enabled ITCM (up to 128 KiB) and any
+    /// Map or gate backing pages in `store` for ITCM (up to 128 KiB) and any
     /// DTCM capacity above the default 64 KiB ECC floor (up to 128 KiB).
+    /// Disabling `ITCMCR.EN` or `DTCMCR.EN` hides the dynamic window from guest
+    /// accesses without discarding its SRAM contents across re-enable.
     pub fn syncBacking(self: *const Tcm, store: *Store) error{ Full, OutOfMemory }!void {
-        if (self.itcmEnabled() and !store.backed(memmap.itcm_base, 1)) {
-            store.map(memmap.itcm_base, self.itcm_bytes) catch |err| switch (err) {
-                error.Mapped => {},
-                error.Full => return error.Full,
-                error.OutOfMemory => return error.OutOfMemory,
-            };
+        if (self.itcmEnabled()) {
+            if (!store.backed(memmap.itcm_base, 1) and !store.hasExtra(memmap.itcm_base)) {
+                store.map(memmap.itcm_base, self.itcm_bytes) catch |err| switch (err) {
+                    error.Mapped => {},
+                    error.Full => return error.Full,
+                    error.OutOfMemory => return error.OutOfMemory,
+                };
+            }
+            store.setExtraEnabled(memmap.itcm_base, true);
+        } else {
+            store.setExtraEnabled(memmap.itcm_base, false);
         }
         const floor = memmap.dtcm_end - memmap.dtcm_base;
-        if (self.dtcmEnabled() and self.dtcm_bytes > floor and !store.backed(memmap.dtcm_end, 1)) {
-            store.map(memmap.dtcm_end, self.dtcm_bytes - floor) catch |err| switch (err) {
-                error.Mapped => {},
-                error.Full => return error.Full,
-                error.OutOfMemory => return error.OutOfMemory,
-            };
+        if (self.dtcmEnabled()) {
+            if (self.dtcm_bytes > floor and !store.backed(memmap.dtcm_end, 1) and !store.hasExtra(memmap.dtcm_end)) {
+                store.map(memmap.dtcm_end, self.dtcm_bytes - floor) catch |err| switch (err) {
+                    error.Mapped => {},
+                    error.Full => return error.Full,
+                    error.OutOfMemory => return error.OutOfMemory,
+                };
+            }
+            store.setExtraEnabled(memmap.dtcm_end, true);
+        } else {
+            store.setExtraEnabled(memmap.dtcm_end, false);
         }
     }
 
+    /// Re-apply `ITCMCR.EN` / `DTCMCR.EN` visibility flags onto already-mapped
+    /// dynamic TCM windows without allocating (used during snapshot commit).
+    pub fn syncEnabled(self: *const Tcm, store: *Store) void {
+        store.setExtraEnabled(memmap.itcm_base, self.itcmEnabled());
+        store.setExtraEnabled(memmap.dtcm_end, self.dtcmEnabled());
+    }
+
     /// Poll `ITCMCR` / `DTCMCR` in PPB RAM at chunk boundaries so plain-RAM
-    /// writes still enforce read-only `SZ`.
+    /// writes still enforce read-only `SZ` and update backing visibility.
     pub fn poll(self: *Tcm, core: anytype) !void {
+        var changed = false;
         const itcm_raw = try core.readWord(memmap.memsysctl.itcmcr);
         if (itcm_raw != self.itcmcr) {
             const next = self.observeControlWrite(memmap.memsysctl.itcmcr, itcm_raw).?;
             if (next != itcm_raw) try core.writeWord(memmap.memsysctl.itcmcr, next);
+            changed = true;
         }
         const dtcm_raw = try core.readWord(memmap.memsysctl.dtcmcr);
         if (dtcm_raw != self.dtcmcr) {
             const next = self.observeControlWrite(memmap.memsysctl.dtcmcr, dtcm_raw).?;
             if (next != dtcm_raw) try core.writeWord(memmap.memsysctl.dtcmcr, next);
+            changed = true;
+        }
+        if (changed) {
+            if (comptime @typeInfo(@TypeOf(core)) == .@"struct" and @hasField(@TypeOf(core), "store")) {
+                try self.syncBacking(core.store);
+            }
         }
     }
 
@@ -474,7 +502,7 @@ test "TCM ECC status registers are read-only, W1C-cleared, and security boundari
     try std.testing.expectEqual(@as(u32, 0x2001_0400), unit.read(test_tcm.win_base + test_tcm.off.tcmsabars, 4));
 }
 
-test "ITCMCR and DTCMCR expose 128 KiB SZ read-only and dynamically back ITCM/DTCM up to 128 KiB" {
+test "ITCMCR and DTCMCR expose 128 KiB SZ read-only, enable at reset, and gate dynamic backing" {
     var ppb = Ppb.init(std.testing.allocator);
     defer ppb.deinit();
 
@@ -482,9 +510,9 @@ test "ITCMCR and DTCMCR expose 128 KiB SZ read-only and dynamically back ITCM/DT
     try unit.prime(&ppb);
     try std.testing.expectEqual(@as(u32, 128 * 1024), unit.itcmSizeBytes());
     try std.testing.expectEqual(@as(u32, 128 * 1024), unit.dtcmSizeBytes());
-    try std.testing.expect(!unit.itcmEnabled());
+    try std.testing.expect(unit.itcmEnabled());
     try std.testing.expect(unit.dtcmEnabled());
-    try std.testing.expectEqual(@as(u32, 0x40), try ppb.readWord(test_memmap.memsysctl.itcmcr));
+    try std.testing.expectEqual(@as(u32, 0x41), try ppb.readWord(test_memmap.memsysctl.itcmcr));
     try std.testing.expectEqual(@as(u32, 0x41), try ppb.readWord(test_memmap.memsysctl.dtcmcr));
 
     // Firmware tries to overwrite SZ bits along with EN|RMW -> SZ stays 0x8 (128 KiB).
@@ -506,6 +534,27 @@ test "ITCMCR and DTCMCR expose 128 KiB SZ read-only and dynamically back ITCM/DT
     try std.testing.expect(store.backed(test_memmap.dtcm_base, 4));
     try std.testing.expect(store.backed(test_memmap.dtcm_base + 128 * 1024 - 4, 4));
     try std.testing.expect(!store.backed(test_memmap.dtcm_base + 128 * 1024, 4));
+
+    // Clearing ITCMCR.EN hides ITCM from guest accesses while preserving SRAM contents across re-enable.
+    try store.write(.cpu0, test_memmap.itcm_base + 0x20, &.{ 0xDE, 0xAD, 0xBE, 0xEF });
+    try std.testing.expectEqual(@as(u32, 0x40), unit.observeControlWrite(test_memmap.memsysctl.itcmcr, 0).?);
+    try std.testing.expect(!unit.itcmEnabled());
+    try unit.syncBacking(&store);
+    try std.testing.expect(!store.backed(test_memmap.itcm_base, 4));
+    try std.testing.expect(!store.allowsExec(test_memmap.itcm_base, 2));
+
+    try std.testing.expectEqual(@as(u32, 0x41), unit.observeControlWrite(test_memmap.memsysctl.itcmcr, test_tcm.cr.en).?);
+    try unit.syncBacking(&store);
+    try std.testing.expect(store.backed(test_memmap.itcm_base, 4));
+    try std.testing.expect(store.allowsExec(test_memmap.itcm_base, 2));
+    var readback: [4]u8 = undefined;
+    try store.read(.cpu0, test_memmap.itcm_base + 0x20, &readback);
+    try std.testing.expectEqualSlices(u8, &.{ 0xDE, 0xAD, 0xBE, 0xEF }, &readback);
+
+    // Explicit disabled-at-reset config still leaves ITCM unmapped until firmware enables EN.
+    const disabled_cfg = test_tcm.Tcm.initWithConfig(.{ .itcm_reset_enabled = false });
+    try std.testing.expect(!disabled_cfg.itcmEnabled());
+    try std.testing.expectEqual(@as(u32, 0x40), disabled_cfg.itcmcr);
 
     // Configurable sizing validates sizes up to 128 KiB and rejects invalid sizes.
     try unit.configureSizes(64 * 1024, 32 * 1024);

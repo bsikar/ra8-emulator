@@ -332,6 +332,14 @@ pub const Store = struct {
         try self.extra.map(base, size);
         self.barrier(.{ .mapped = .{ .base = base, .size = size } });
     }
+    pub fn hasExtra(self: *const Store, base: u32) bool {
+        return self.extra.locateRaw(base, 1) != null;
+    }
+    pub fn setExtraEnabled(self: *Store, base: u32, enabled: bool) void {
+        if (self.extra.setEnabled(base, enabled)) {
+            self.tlb_epoch +%= 1;
+        }
+    }
     pub fn fan(self: *const Store) *const code_lines.Fanout {
         return if (self.lender) |first| first.fan() else &self.fanout;
     }
