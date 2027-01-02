@@ -1,27 +1,19 @@
-//! PDG: the PWM output delay generator in front of GPT channels 0..3
-//! (RA8EMU-315).
+//! GTODC / PDG: the PWM output delay generator in front of GPT channels 0..3
+//! (RA8EMU-315, RA8EMU-1767).
 //!
-//! Map from ra8_hal/regs/pdg.zig (HUM Ch 23.2, p 1154-1158), base 0x4032_4000:
+//! Map from R7KA8D2KF_core0.h `R_GPT_ODC_Type` & ra8_hal/regs/pdg.zig
+//! (HUM Ch 23.2, p 1154-1158), base 0x4032_4000, span 0x38:
 //!
 //!   GTDLYCR   +0x00 (16b)  DLLEN b0, DLYRST b1, FRANGE b9:8
 //!   GTDLYCR2  +0x02 (16b)  DLYBS b3:0 (1 = delay applied), DLYEN b11:8
 //!                          (inverted: 1 = that channel's line powered off)
-//!   GTDLYRnA  +0x18+4n     rising-edge code for GTIOCnA, DLY b6:0
-//!   GTDLYRnB  +0x1A+4n     rising-edge code for GTIOCnB
-//!   GTDLYFnA  +0x28+4n     falling-edge code for GTIOCnA
-//!   GTDLYFnB  +0x2A+4n     falling-edge code for GTIOCnB
+//!   GTDLYRnA  +0x18+4n     rising-edge code for GTIOCnA, DLY b6:0 (n = 0..3)
+//!   GTDLYRnB  +0x1A+4n     rising-edge code for GTIOCnB (n = 0..3)
+//!   GTDLYFnA  +0x28+4n     falling-edge code for GTIOCnA (n = 0..3)
+//!   GTDLYFnB  +0x2A+4n     falling-edge code for GTIOCnB (n = 0..3)
 //!
 //! Each register keeps only its writable bits and reads back what landed;
-//! the delay cells drop bits 15:7 as the header says they read as 0. Nothing
-//! here delays an edge: the GPT model has no sub-cycle timing to shift, so
-//! this block is state for the driver's read-backs, the board view and tests.
-//! The bring-up sequence (DLYRST with DLLEN, the 20 us lock, then release) is
-//! counted so a run report can tell a locked-and-released DLL from one left
-//! in reset, which is what ra8_pdg's is-initialized check reads.
-//!
-//! RESET STATE: the tree states 0 for the delay cells (ra8_pdg_deinit wipes
-//! them "back to the post-reset value of 0") and nothing for the two control
-//! registers; this model starts them at 0 as well.
+//! the delay cells drop bits 15:7 as the header says they read as 0.
 const std = @import("std");
 
 const lanes = @import("../lanes.zig");
@@ -30,11 +22,13 @@ const periph = @import("../registry.zig");
 const chip_root = @import("../../root.zig");
 
 pub const base: u32 = 0x4032_4000;
-pub const span: u32 = 0x30;
+/// Full R_GPT_ODC_Type window: GTDLYCR..GTDLYF3B (+0x00..+0x37).
+pub const span: u32 = 0x38;
 pub const channels: usize = 4;
 
 pub const off = struct {
     pub const gtdlycr: u32 = 0x00;
+    pub const gtdlycr1: u32 = 0x00;
     pub const gtdlycr2: u32 = 0x02;
     pub const rise: u32 = 0x18;
     pub const fall: u32 = 0x28;
@@ -84,6 +78,17 @@ pub const Pdg = struct {
     pub fn applied(self: *const Pdg, n: usize) bool {
         if (n >= channels) return false;
         return self.gtdlycr2 & (@as(u16, 1) << @intCast(n)) != 0;
+    }
+
+    /// Whether channel `n`'s delay line is powered on (DLYEN bit `8 + n` is 0).
+    pub fn powered(self: *const Pdg, n: usize) bool {
+        if (n >= channels) return false;
+        return self.gtdlycr2 & (@as(u16, 1) << @intCast(8 + n)) == 0;
+    }
+
+    /// Whether channel `n`'s GTODC delay path is actively delaying outputs.
+    pub fn active(self: *const Pdg, n: usize) bool {
+        return self.running() and self.powered(n) and self.applied(n);
     }
 
     pub fn code(self: *const Pdg, edge: Edge, n: usize, pin: Pin) u16 {
@@ -203,6 +208,12 @@ test "the driver's bring-up sequence ends with the DLL running" {
     unit.write(pdg.base + 2, 2, 0x1);
     try std.testing.expect(unit.applied(0));
     try std.testing.expect(!unit.applied(1));
+    try std.testing.expect(unit.powered(0));
+    try std.testing.expect(unit.active(0));
+    // Setting DLYEN0 (bit 8) powers off channel 0's delay line.
+    unit.write(pdg.base + 2, 2, 0x0101);
+    try std.testing.expect(!unit.powered(0));
+    try std.testing.expect(!unit.active(0));
 }
 
 test "control registers keep only their writable bits" {
@@ -222,6 +233,22 @@ test "delay cells land by edge, channel and pin and drop bits 15:7" {
     try std.testing.expectEqual(@as(u16, 0x7F), unit.code(.rise, 1, .b));
     try std.testing.expectEqual(@as(u16, 0x11), unit.code(.fall, 1, .a));
     try std.testing.expectEqual(@as(u32, 0x40), unit.read(pdg.base + 0x18, 2));
+}
+
+test "GTODC full 0x38 window exposes GTDLYF2 and GTDLYF3 delay cells" {
+    var unit = pdg.Pdg.init();
+    unit.write(pdg.base + 0x30, 2, 0x2A); // GTDLYF2A
+    unit.write(pdg.base + 0x32, 2, 0x3B); // GTDLYF2B
+    unit.write(pdg.base + 0x34, 4, 0x0055_0044); // GTDLYF3A + GTDLYF3B
+    try std.testing.expectEqual(@as(u16, 0x2A), unit.code(.fall, 2, .a));
+    try std.testing.expectEqual(@as(u16, 0x3B), unit.code(.fall, 2, .b));
+    try std.testing.expectEqual(@as(u16, 0x44), unit.code(.fall, 3, .a));
+    try std.testing.expectEqual(@as(u16, 0x55), unit.code(.fall, 3, .b));
+    try std.testing.expectEqual(@as(u32, 0x003B_002A), unit.read(pdg.base + 0x30, 4));
+    try std.testing.expectEqual(@as(u32, 0x0055_0044), unit.read(pdg.base + 0x34, 4));
+    // Past 0x38 is outside the GTODC window.
+    unit.write(pdg.base + 0x38, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(pdg.base + 0x38, 4));
 }
 
 test "a 32-bit store covers both halfwords" {

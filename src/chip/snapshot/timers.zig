@@ -67,8 +67,8 @@ fn busy() Stand {
     board.clock.seconds = 3_600;
     board.clock.reg[4] = 0x59;
     board.clock.due_alarm = true;
-    board.interval.channels[3].counter = 0x1234;
-    board.interval.channels[3].underflows = 8;
+    board.interval.channels[1].counter = 0x1234;
+    board.interval.channels[1].underflows = 8;
     board.interval.pending = 0b1000;
     board.pwm.channels[2].cnt = 0xABCD;
     board.pwm.pending = true;

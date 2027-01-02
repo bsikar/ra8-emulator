@@ -1,4 +1,5 @@
-//! Ten 16-bit reloading AGT down-counters at 0x4022_1000 (ra8_hal/regs/agt.zig).
+//! Two 16-bit reloading AGT down-counters (AGT0..AGT1) at 0x4022_1000
+//! (RA8D2 silicon window 0x200; HUM Ch 24).
 //!
 //! AGT/+0x00 seeds the count and reload; AGTCMA/+0x02 and AGTCMB/+0x04
 //! select compare values. AGTCR/+0x08 controls TSTART, TCSTF, TSTOP and
@@ -7,13 +8,11 @@
 //! Counter writes require a stopped channel; rejected writes are counted.
 //! Uninterpreted registers retain narrow writes in each channel's shadow.
 //!
-//! compare.zig gates compare flags with AGTCMSR.TCMEA/TCMEB, including a
-//! valid zero compare. clock.zig selects AGTMR1.TCK and divided/cascade clocks.
-//! AGT1 cascade must start before AGT0; missed underflows are counted
-//! (ra8_hal/agt.zig; HUM 24.2.4 p1167).
-//!
-//! AGTMR2.CKS, output-enable/polarity pins and separate compare interrupts
-//! are not modelled. Only AGT0's combined underflow event is raised.
+//! compare.zig gates compare flags and compare-match events with
+//! AGTCMSR.TCMEA/TCMEB, including a valid zero compare. clock.zig selects
+//! AGTMR1.TCK (PCLKB, PCLKB/2, PCLKB/8, AGTLCLK, AGTSCLK, AGT0 cascade) and
+//! AGTMR2.CKS (+0x0A) clock dividers. Both AGT0 and AGT1 emit underflow and
+//! compare-match A/B ELC events (`0x086..0x08B`).
 const std = @import("std");
 
 const bounded = @import("../../core/bounded.zig");
@@ -26,10 +25,10 @@ const cmp = @import("compare.zig");
 
 pub const compare = cmp;
 
-/// AGT geometry (ra8_hal/regs/agt.zig).
+/// AGT silicon geometry: 2 channels (AGT0..1), 0x100 stride -> 0x200 window.
 pub const win_base: u32 = 0x4022_1000;
 pub const stride: u32 = 0x100;
-pub const channels: usize = 10;
+pub const channels: usize = 2;
 pub const win_span: u32 = stride * @as(u32, channels);
 
 pub const off = struct {
@@ -38,6 +37,7 @@ pub const off = struct {
     pub const cmb: u32 = 0x04;
     pub const cr: u32 = 0x08;
     pub const mr1: u32 = 0x09;
+    pub const mr2: u32 = 0x0A;
     pub const cmsr: u32 = cmp.off_cmsr;
 };
 
@@ -53,21 +53,47 @@ pub const control = struct {
     pub const flags: u8 = tundf | tcmaf | tcmbf;
 };
 
-/// The AGT0 combined interrupt (RA8D2 ELC signal table; FSP bsp_elc.h). The
-/// other nine channels have no event this tree names, so they count silently.
+/// AGT0/AGT1 underflow and compare-match A/B ELC events
+/// (RA8D2 FSP `bsp_elc.h`: ELC_EVENT_AGT0_INT..ELC_EVENT_AGT1_COMPARE_B).
 pub const event = struct {
-    pub const agt0: u16 = 0x0DF;
+    pub const agt0: u16 = 0x086;
+    pub const agt0_cmpa: u16 = 0x087;
+    pub const agt0_cmpb: u16 = 0x088;
+    pub const agt1: u16 = 0x089;
+    pub const agt1_cmpa: u16 = 0x08A;
+    pub const agt1_cmpb: u16 = 0x08B;
+
+    pub fn underflow(channel: usize) u16 {
+        return if (channel == 0) agt0 else agt1;
+    }
+
+    pub fn cmpa(channel: usize) u16 {
+        return if (channel == 0) agt0_cmpa else agt1_cmpa;
+    }
+
+    pub fn cmpb(channel: usize) u16 {
+        return if (channel == 0) agt0_cmpb else agt1_cmpb;
+    }
 };
 
-/// Counts one chunk boundary stands for at the undivided source, carried
-/// from dev unchanged. AGTMR1's divider scales it down from here.
+/// Counts one 50 us chunk boundary stands for at the default 40.96 MHz PCLKB.
 pub const step_per_tick: u16 = 0x0800;
 
-/// At most one event per boundary, from channel 0.
-pub const Due = bounded.Bounded(u16, 1);
+/// Default PCLKB rate matching `step_per_tick` (2048 counts / 50 us = 40.96 MHz).
+pub const default_pclkb_hz: u64 = 40_960_000;
+
+/// Up to 3 events (underflow, CMPA, CMPB) per channel across AGT0 and AGT1.
+pub const Due = bounded.Bounded(u16, channels * 3);
 pub const sched = @import("sched.zig");
 
-/// One channel: the live count, the two compare values, the control byte,
+/// Result of stepping one channel: wrap count and enabled compare-match triggers.
+pub const AdvanceResult = struct {
+    wraps: u32 = 0,
+    match_a: bool = false,
+    match_b: bool = false,
+};
+
+/// One channel: the live count, the two compare values, control/mode bytes,
 /// and a shadow for every register this model does not interpret.
 pub const Channel = struct {
     counter: u16 = 0,
@@ -76,6 +102,7 @@ pub const Channel = struct {
     cmpb: u16 = 0,
     cr: u8 = 0,
     mr1: u8 = 0,
+    mr2: u8 = 0,
     cmsr: u8 = 0,
     shadow: [stride]u8 = @splat(0),
     underflows: u32 = 0,
@@ -91,8 +118,6 @@ pub const Channel = struct {
     /// Boundaries this channel was stepped by the channel it cascades from.
     cascaded_steps: u32 = 0,
     /// Underflows handed to this channel while its own count was stopped.
-    /// On the cascade pair that is the start-order bug: AGT0 running before
-    /// AGT1 was armed, so the high half never saw those wraps.
     dropped_cascade: u32 = 0,
 
     pub fn running(self: Channel) bool {
@@ -105,36 +130,48 @@ pub const Channel = struct {
         return clk.sourceOf(self.mr1, index);
     }
 
-    /// One chunk of counting at whatever source AGTMR1 selects. Returns true
-    /// when the count underflowed, which is one interrupt request on silicon
-    /// whatever TUNDF already reads.
+    /// One chunk of counting at whatever source AGTMR1 and AGTMR2 select.
     pub fn tick(self: *Channel, index: usize) u32 {
-        return self.advance(clk.step(step_per_tick, self.source(index)));
+        return self.tickForClock(index, default_pclkb_hz).wraps;
+    }
+
+    /// One chunk of counting scaled by bus clock `pclkb_hz`, returning full
+    /// underflow and compare-match triggers.
+    pub fn tickForClock(self: *Channel, index: usize, pclkb_hz: u64) AdvanceResult {
+        const count = clk.stepForClock(pclkb_hz, self.source(index), self.mr2);
+        return self.advanceDetailed(count);
     }
 
     /// A cascaded channel counts the underflows handed to it, not a clock.
-    /// Handed one while stopped, it loses it: the source wrapped and there
-    /// was nothing counting, which is what the start-order rule is about.
     pub fn tickCascade(self: *Channel, underflows: u32) u32 {
-        if (underflows == 0) return 0;
+        return self.tickCascadeDetailed(underflows).wraps;
+    }
+
+    /// Cascaded step returning both wrap count and enabled compare-match triggers.
+    pub fn tickCascadeDetailed(self: *Channel, underflows: u32) AdvanceResult {
+        if (underflows == 0) return .{};
         if (!self.running()) {
             self.dropped_cascade +%= underflows;
-            return 0;
+            return .{};
         }
         self.cascaded_steps +%= 1;
-        return self.advance(underflows);
+        return self.advanceDetailed(underflows);
     }
 
     /// Step the count down by `step`, flagging whatever it passed, and return the wrap count.
     pub fn advance(self: *Channel, step: u32) u32 {
-        if (!self.running() or step == 0) return 0;
+        return self.advanceDetailed(step).wraps;
+    }
+
+    /// Step the count down by `step`, flagging whatever it passed, and return
+    /// wraps plus whether enabled compare A / B matched.
+    pub fn advanceDetailed(self: *Channel, step: u32) AdvanceResult {
+        if (!self.running() or step == 0) return .{};
         const before = self.counter;
         if (before >= step) {
-            // Reaching exactly zero is not the underflow: the borrow happens
-            // on the next decrement past it.
             self.counter = before - @as(u16, @intCast(step));
-            self.match(before, false, false);
-            return 0;
+            const hits = self.match(before, false, false);
+            return .{ .wraps = 0, .match_a = hits.a, .match_b = hits.b };
         }
         const span = @as(u32, self.reload) + 1;
         const deficit = step - before;
@@ -142,31 +179,36 @@ pub const Channel = struct {
         self.counter = self.reload - @as(u16, @intCast((deficit - 1) % span));
         self.cr |= control.tundf;
         self.underflows +%= wraps;
-        self.match(before, true, wraps > 1);
-        return wraps;
+        const hits = self.match(before, true, wraps > 1);
+        return .{ .wraps = wraps, .match_a = hits.a, .match_b = hits.b };
     }
+
+    const MatchHits = struct { a: bool = false, b: bool = false };
 
     /// Flag the compare values this chunk counted past, on the sides
     /// AGTCMSR armed. A side the driver never enabled counts the crossing
     /// and raises nothing.
-    fn match(self: *Channel, before: u16, wrapped: bool, multi_wrap: bool) void {
+    fn match(self: *Channel, before: u16, wrapped: bool, multi_wrap: bool) MatchHits {
+        var hits: MatchHits = .{};
         const hit_a = (multi_wrap and self.cmpa <= self.reload) or
             crossed(before, self.counter, wrapped, self.reload, self.cmpa);
-        if (hit_a) self.side(.a, control.tcmaf, &self.matches_a);
+        if (hit_a) hits.a = self.side(.a, control.tcmaf, &self.matches_a);
         const hit_b = (multi_wrap and self.cmpb <= self.reload) or
             crossed(before, self.counter, wrapped, self.reload, self.cmpb);
-        if (hit_b) self.side(.b, control.tcmbf, &self.matches_b);
+        if (hit_b) hits.b = self.side(.b, control.tcmbf, &self.matches_b);
+        return hits;
     }
 
     /// One crossing, on one side: the flag when the function is enabled,
-    /// the masked count when it is not.
-    fn side(self: *Channel, which: cmp.Side, flag: u8, count: *u32) void {
+    /// the masked count when it is not. Returns true when enabled & matched.
+    fn side(self: *Channel, which: cmp.Side, flag: u8, count: *u32) bool {
         if (!cmp.enabled(self.cmsr, which)) {
             self.masked +%= 1;
-            return;
+            return false;
         }
         self.cr |= flag;
         count.* +%= 1;
+        return true;
     }
 
     /// Whether either compare side is armed, which is what makes a compare
@@ -196,6 +238,7 @@ pub const Channel = struct {
             off.cmb, off.cmb + 1 => lane(self.cmpb, local - off.cmb),
             off.cr => self.cr,
             off.mr1 => self.mr1,
+            off.mr2 => self.mr2,
             off.cmsr => self.cmsr,
             else => self.shadow[local],
         };
@@ -209,6 +252,7 @@ pub const Channel = struct {
             off.cmb, off.cmb + 1 => self.compare(&self.cmpb, local - off.cmb, byte),
             off.cr => self.writeControl(byte),
             off.mr1 => self.mr1 = byte,
+            off.mr2 => self.mr2 = byte,
             off.cmsr => self.cmsr = byte,
             else => self.shadow[local] = byte,
         }
@@ -241,8 +285,6 @@ pub const Channel = struct {
 };
 
 /// Whether a count stepping from `before` down to `after` passed `target`.
-/// A wrapped chunk runs down through zero and then back down from the
-/// reload, so it covers both ends.
 pub fn crossed(before: u16, after: u16, wrapped: bool, reload: u16, target: u16) bool {
     if (!wrapped) return target < before and target >= after;
     return target < before or (target >= after and target <= reload);
@@ -260,11 +302,35 @@ fn merge(value: u16, index: u32, byte: u8) u16 {
 
 pub const Agt = struct {
     channels: [channels]Channel = @splat(.{}),
+    /// Configured PCLKB frequency in Hz used to derive AGT pacing.
+    pclkb_hz: u64 = default_pclkb_hz,
     /// Channel 0 underflows not yet handed to the event path.
     pending: u32 = 0,
+    /// Channel 1 underflows not yet handed to the event path.
+    pending_agt1: u32 = 0,
+    /// Pending compare-match A/B events per channel (`[ch][0=A, 1=B]`).
+    pending_cmp: [channels][2]u32 = @splat(.{ 0, 0 }),
 
     pub fn init() Agt {
         return .{};
+    }
+
+    /// Update the bus PCLKB clock frequency in Hz used for AGT pacing.
+    pub fn setBusClockHz(self: *Agt, hz: u64) void {
+        self.pclkb_hz = hz;
+    }
+
+    /// Record underflow and compare-match events produced by stepping `index`.
+    pub fn recordChannelEvents(self: *Agt, index: usize, res: AdvanceResult) void {
+        if (index == 0) {
+            self.pending +%= res.wraps;
+        } else if (index == 1) {
+            self.pending_agt1 +%= res.wraps;
+        }
+        if (index < channels) {
+            if (res.match_a) self.pending_cmp[index][0] +%= 1;
+            if (res.match_b) self.pending_cmp[index][1] +%= 1;
+        }
     }
 
     /// One boundary. Channels count in index order, so AGT0's underflow is
@@ -273,21 +339,42 @@ pub const Agt = struct {
         var carried: u32 = 0;
         for (&self.channels, 0..) |*channel, index| {
             const cascaded = channel.source(index).cascaded();
-            const wraps = if (cascaded)
-                channel.tickCascade(carried)
+            const res = if (cascaded)
+                channel.tickCascadeDetailed(carried)
             else
-                channel.tick(index);
-            if (index == clk.cascade.low) carried +%= wraps;
-            if (index == 0) self.pending +%= wraps;
+                channel.tickForClock(index, self.pclkb_hz);
+            if (index == clk.cascade.low) carried +%= res.wraps;
+            self.recordChannelEvents(index, res);
         }
     }
 
-    /// One event per boundary at most; a backlog drains on later boundaries.
+    /// Drain up to one event per event line (AGT0/AGT1 underflow + CMPA/CMPB).
     pub fn dueEvents(self: *Agt) Due {
         var due = Due{};
-        if (self.pending == 0) return due;
-        self.pending -= 1;
-        due.appendAssumeCapacity(event.agt0);
+        if (self.pending > 0) {
+            self.pending -= 1;
+            due.appendAssumeCapacity(event.agt0);
+        }
+        if (self.pending_cmp[0][0] > 0) {
+            self.pending_cmp[0][0] -= 1;
+            due.appendAssumeCapacity(event.agt0_cmpa);
+        }
+        if (self.pending_cmp[0][1] > 0) {
+            self.pending_cmp[0][1] -= 1;
+            due.appendAssumeCapacity(event.agt0_cmpb);
+        }
+        if (self.pending_agt1 > 0) {
+            self.pending_agt1 -= 1;
+            due.appendAssumeCapacity(event.agt1);
+        }
+        if (self.pending_cmp[1][0] > 0) {
+            self.pending_cmp[1][0] -= 1;
+            due.appendAssumeCapacity(event.agt1_cmpa);
+        }
+        if (self.pending_cmp[1][1] > 0) {
+            self.pending_cmp[1][1] -= 1;
+            due.appendAssumeCapacity(event.agt1_cmpb);
+        }
         return due;
     }
 
@@ -364,6 +451,15 @@ test "a reset channel is stopped, empty and silent" {
     try std.testing.expect(unit.quiet());
 }
 
+test "silicon window exposes exactly two channels (0x200) and drops phantom ch 2..9" {
+    var unit = agt.Agt.init();
+    try std.testing.expectEqual(@as(usize, 2), agt.channels);
+    try std.testing.expectEqual(@as(u32, 0x200), agt.win_span);
+    unit.write(agt.win_base + 0x200 + agt.off.cnt, 2, 0x1234);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(agt.win_base + 0x200 + agt.off.cnt, 2));
+    try std.testing.expect(unit.quiet());
+}
+
 test "a counter write seeds both the count and the reload" {
     var unit = agt.Agt.init();
     unit.write(ch0 + agt.off.cnt, 2, 0x4000);
@@ -425,12 +521,37 @@ test "the underflow raises the AGT0 combined event once" {
     try std.testing.expectEqual(@as(usize, 0), unit.dueEvents().len);
 }
 
-test "a channel other than zero counts without raising an event" {
+test "AGT1 underflow and enabled CMPA/CMPB matches emit distinct ELC events" {
     var unit = agt.Agt.init();
+    unit.write(ch0 + agt.off.cmsr, 1, agt.compare.mask.tcmea | agt.compare.mask.tcmeb);
+    unit.write(ch0 + agt.off.cma, 2, 0x3C00);
+    unit.write(ch0 + agt.off.cmb, 2, 0x3900);
+    armed(&unit, ch0, 0x4000);
+
+    unit.write(ch1 + agt.off.cmsr, 1, agt.compare.mask.tcmea);
+    unit.write(ch1 + agt.off.cma, 2, 0x0200);
     armed(&unit, ch1, 0x0400);
+
     unit.tick();
-    try std.testing.expectEqual(@as(u32, 1), unit.channels[1].underflows);
+    const due = unit.dueEvents();
+    try std.testing.expectEqual(@as(usize, 4), due.len);
+    try std.testing.expectEqual(agt.event.agt0_cmpa, due.get(0));
+    try std.testing.expectEqual(agt.event.agt0_cmpb, due.get(1));
+    try std.testing.expectEqual(agt.event.agt1, due.get(2));
+    try std.testing.expectEqual(agt.event.agt1_cmpa, due.get(3));
     try std.testing.expectEqual(@as(usize, 0), unit.dueEvents().len);
+}
+
+test "AGTMR2.CKS and setBusClockHz pace channel step rates" {
+    var unit = agt.Agt.init();
+    unit.setBusClockHz(60_000_000); // 3000 counts per 50 us undivided
+    unit.write(ch0 + agt.off.mr2, 1, 0);
+    unit.write(ch1 + agt.off.mr2, 1, 2); // /4 -> 750 counts per 50 us
+    armed(&unit, ch0, 0x8000);
+    armed(&unit, ch1, 0x8000);
+    unit.tick();
+    try std.testing.expectEqual(@as(u16, 0x8000 - 3000), unit.channels[0].counter);
+    try std.testing.expectEqual(@as(u16, 0x8000 - 750), unit.channels[1].counter);
 }
 
 test "a status flag is cleared by writing its bit zero, not one" {
@@ -471,6 +592,7 @@ test "a compare AGTCMSR never enabled raises nothing and is counted instead" {
     try std.testing.expectEqual(@as(u32, 0), unit.channels[0].matches_a);
     try std.testing.expectEqual(@as(u32, 0), unit.read(ch0 + agt.off.cr, 1) & agt.control.tcmaf);
     try std.testing.expect(unit.channels[0].masked != 0);
+    try std.testing.expectEqual(@as(usize, 0), unit.dueEvents().len);
 }
 
 test "a counter write with the count running is refused" {
@@ -518,7 +640,6 @@ fn cascadeHigh(unit: *agt.Agt) void {
 test "the cascade pair started in the documented order loses nothing" {
     var unit = agt.Agt.init();
     cascadeHigh(&unit);
-    // AGT1 first, then AGT0, the order ra8_agt_start_cascade uses.
     unit.write(ch1 + agt.off.cnt, 2, 0x0010);
     unit.write(ch1 + agt.off.cr, 1, agt.control.tstart);
     armed(&unit, ch0, 0x0010);
@@ -533,7 +654,6 @@ test "the cascade pair started in the documented order loses nothing" {
 test "an underflow handed to a stopped high half is lost and counted" {
     var unit = agt.Agt.init();
     cascadeHigh(&unit);
-    // AGT0 only: the backwards start order ra8_hal/agt.zig warns about.
     armed(&unit, ch0, 0x0010);
     var i: usize = 0;
     while (i < 8) : (i += 1) {
@@ -558,7 +678,6 @@ test "the loss stops the moment the high half is started" {
     while (i < 4) : (i += 1) {
         unit.tick();
     }
-    // Nothing further is lost, and what was lost is not taken back.
     try std.testing.expectEqual(lost, unit.channels[1].dropped_cascade);
     try std.testing.expect(unit.channels[1].cascaded_steps != 0);
 }

@@ -4,43 +4,13 @@
 //! brings it up by clearing RCR2 and waiting for the mode bit to read back,
 //! setting HR24 and waiting again, writing the counters, then setting
 //! RCR2.START; from there the counters advance on their own and an armed
-//! RxxAR raises the alarm event. Every readback in that sequence is a poll
-//! loop, so a register that does not answer is an image that never leaves
-//! init, which is why the block is a faithful shadow with a real time mirror
-//! behind it rather than a handful of interpreted bits.
+//! RxxAR raises the alarm event.
 //!
-//! A COUNTER IS NOT WRITABLE WHILE THE CLOCK RUNS. dev stores into the
-//! calendar counters whenever firmware asks and reseeds the running mirror
-//! from them, so an image that sets the time without first clearing
-//! RCR2.START works there and loses the write on silicon, where the counters
-//! are only writable with the count stopped. Here the store is refused and
-//! counted, so the run says which writes went nowhere.
-//!
-//! THE ALARM IS AN EDGE. dev re-evaluates the match every modelled second
-//! and raises the event again on each one, so an alarm armed on the hour
-//! alone raises 3600 events and reports 3600 alarms for what firmware asked
-//! to be told about once. The match here has to become true to raise
-//! anything, and re-arms only once the time no longer matches.
-//!
-//! THE WHOLE ALARM IS HONOURED. dev compares the second, minute and hour
-//! registers and ignores the day, month and year alarms entirely, so an
-//! alarm armed for a date fires on the first matching time of any day. The
-//! day and month fields take part here on the same enable-bit rule, and
-//! RYRAREN arms the year.
-//!
-//! R64CNT IS READ-ONLY. dev writes any offset in the window into its
-//! shadow, R64CNT included, so firmware can store a sub-second count and
-//! read its own invention back out of a free-running counter. Refused and
-//! counted here.
-//!
-//! RCR2.RESET IS A COMMAND, NOT A SETTING. The bit auto-clears on silicon
-//! and the driver polls it until it falls, so a shadow that answers 1 is an
-//! image that never leaves bring-up. It is interpreted in reset.zig,
-//! which carries the rule and says what the reset does and does not touch.
-//!
-//! NOT MODELLED: RCR1.PES (periodic fires 1 Hz when enabled), day-of-week
-//! counter/alarm, and RCR2 adjustment/output bits (shadowed for readback
-//! only; see reset.zig and source.zig for RCR2.RESET and RCR4 rules).
+//! Calendar counters (including RWKCNT 0..6 day-of-week rollover) are only
+//! writable while RCR2.START is clear. Alarm matching honours second, minute,
+//! hour, day-of-week (RWKAR), day, month, and year (RYRAR/RYRAREN) on the
+//! rising edge of the match. Periodic events honour both RCR1.PIE and
+//! RCR1.PES[3:0] (0x0..0x5 disabled, 0x6..0xF = 1/256 s .. 2 s).
 const std = @import("std");
 
 const bounded = @import("../../core/bounded.zig");
@@ -90,19 +60,53 @@ pub const freq = frequency;
 /// Boundary-geared or virtual-time counting.
 pub const pace = rtc_pace;
 
-/// The second edge a virtual-time clock queues.
+/// The next alarm or periodic edge a virtual-time clock queues.
 pub const sched = @import("sched.zig");
 
-/// RCR1 interrupt enables and the RCR2 run bit.
+/// RCR1 interrupt enables, PES[3:0] periodic rate encodings, and RCR2.START.
 pub const control = struct {
     pub const aie: u8 = 0x01;
     pub const cie: u8 = 0x02;
     pub const pie: u8 = 0x04;
+    pub const pes_mask: u8 = 0xF0;
+    pub const pes_shift: u3 = 4;
+    pub const pes_none: u8 = 0x00;
+    pub const pes_256hz: u8 = 0x60;
+    pub const pes_128hz: u8 = 0x70;
+    pub const pes_64hz: u8 = 0x80;
+    pub const pes_32hz: u8 = 0x90;
+    pub const pes_16hz: u8 = 0xA0;
+    pub const pes_8hz: u8 = 0xB0;
+    pub const pes_4hz: u8 = 0xC0;
+    pub const pes_2hz: u8 = 0xD0;
+    pub const pes_1s: u8 = 0xE0;
+    pub const pes_2s: u8 = 0xF0;
     pub const start: u8 = 0x01;
+
+    /// Exact periodic interrupt period in nanoseconds for RCR1.PES[3:0]
+    /// (RA8D2 HUM Table 28.11): 0x0..0x5 disabled (null), 0x6..0xF = 1/256 s .. 2 s.
+    pub fn periodicPeriodNs(rcr1: u8) ?u64 {
+        const pes: u4 = @truncate((rcr1 & pes_mask) >> pes_shift);
+        return switch (pes) {
+            0x6 => 3_906_250,
+            0x7 => 7_812_500,
+            0x8 => 15_625_000,
+            0x9 => 31_250_000,
+            0xA => 62_500_000,
+            0xB => 125_000_000,
+            0xC => 250_000_000,
+            0xD => 500_000_000,
+            0xE => 1_000_000_000,
+            0xF => 2_000_000_000,
+            else => null,
+        };
+    }
 };
 
 /// R64CNT counts 0..63.
 const r64_mask: u8 = 0x3F;
+/// RWKCNT / RWKAR hold day-of-week 0..6 in bits [2:0].
+const weekday_mask: u8 = 0x07;
 
 /// The RTC's two ELC events (RA8D2 ELC signal table; FSP bsp_elc.h).
 pub const event = struct {
@@ -110,12 +114,7 @@ pub const event = struct {
     const periodic: u16 = 0x0BC;
 };
 
-/// Modelled seconds per chunk boundary. dev uses eight boundaries to the
-/// second, which is right for a run loop that ticks thousands of times; this
-/// board's chunk is half a million instructions, so a default run reaches
-/// the boundary about four times and a clock geared like dev's would never
-/// reach its first second. One second per boundary is what makes a
-/// multi-second alarm reachable inside the instruction budget.
+/// Modelled seconds per chunk boundary in `.boundary` mode.
 const seconds_per_tick: u8 = 1;
 
 /// Both events can come due in the same boundary.
@@ -126,11 +125,15 @@ pub const Due = bounded.Bounded(u16, 2);
 pub const Rtc = struct {
     reg: [win_span]u8 = @splat(0),
     now: clock.Calendar = .{},
+    /// Day-of-week counter (0..6, Sunday..Saturday), mirrored in RWKCNT.
+    weekday: u8 = 0,
     /// The sub-second counter: one step a boundary when geared, 64 Hz of
     /// virtual time otherwise.
     r64: u8 = 0,
     /// The gear the counters move in.
     pace: rtc_pace.Pace = .{},
+    /// Cumulative seconds stepped in `.boundary` mode for PES pacing.
+    boundary_ticks: u64 = 0,
     /// The alarm edge: whether the time matched at the last evaluation.
     matched: bool = false,
     /// Modelled seconds the clock has counted.
@@ -139,7 +142,7 @@ pub const Rtc = struct {
     matches: u32 = 0,
     /// Alarm events actually raised, which needs RCR1.AIE.
     alarms: u32 = 0,
-    /// Periodic events raised, which needs RCR1.PIE.
+    /// Periodic events raised, which needs RCR1.PIE and RCR1.PES in 0x6..0xF.
     periodics: u32 = 0,
     /// Counter writes refused because the count was running.
     refused_running: u32 = 0,
@@ -191,19 +194,38 @@ pub const Rtc = struct {
     /// counters at all.
     pub fn tickFor(self: *Rtc, elapsed_ns: u64) void {
         if (!self.running()) return;
+        const before_ns: u128 = if (self.pace.mode == .virtual)
+            self.pace.run_ns
+        else
+            @as(u128, self.boundary_ticks) * rtc_pace.ns_per_second;
+
         const owed = self.pace.step(elapsed_ns, seconds_per_tick);
+        if (self.pace.mode == .boundary) self.boundary_ticks +%= owed.seconds;
+
+        const after_ns: u128 = if (self.pace.mode == .virtual)
+            before_ns + elapsed_ns
+        else
+            @as(u128, self.boundary_ticks) * rtc_pace.ns_per_second;
+
         self.r64 = @intCast((@as(u64, self.r64) + (owed.r64 & r64_mask)) & r64_mask);
         var elapsed: u64 = 0;
         while (elapsed < owed.seconds) : (elapsed += 1) {
-            self.now.advance();
+            if (self.now.advanceAndRolledDay()) {
+                self.weekday = if (self.weekday >= 6) 0 else self.weekday + 1;
+            }
             self.seconds +%= 1;
             self.checkAlarm();
         }
-        if (owed.seconds == 0 and owed.r64 == 0) return;
-        self.publish();
-        if (owed.seconds != 0 and self.reg[off.rcr1] & control.pie != 0) {
-            self.periodics +%= 1;
-            self.due_periodic = true;
+        if (owed.seconds != 0 or owed.r64 != 0) self.publish();
+
+        if (self.reg[off.rcr1] & control.pie != 0) {
+            if (control.periodicPeriodNs(self.reg[off.rcr1])) |period_ns| {
+                const events = after_ns / period_ns - before_ns / period_ns;
+                if (events != 0) {
+                    self.periodics +%= @intCast(@min(events, std.math.maxInt(u32)));
+                    self.due_periodic = true;
+                }
+            }
         }
     }
 
@@ -243,9 +265,6 @@ pub const Rtc = struct {
             const byte: u8 = @truncate(value >> shift);
             if (self.store(offset + index, byte)) reseed = true;
         }
-        // A counter write is how firmware sets the time, so the binary
-        // mirror is reloaded from what was just written, once per store
-        // rather than once per byte.
         if (reseed) self.latch();
     }
 
@@ -283,10 +302,7 @@ pub const Rtc = struct {
         return true;
     }
 
-    /// The reset RCR2.RESET asks for: the sub-second prescaler goes back to
-    /// zero, and the calendar it feeds is left as firmware wrote it. What
-    /// else silicon initialises here is not written down in this tree, so
-    /// nothing else is touched.
+    /// The reset RCR2.RESET asks for: the sub-second prescaler goes back to zero.
     fn softwareReset(self: *Rtc) void {
         self.resets +%= 1;
         self.count_source.initialise();
@@ -295,20 +311,19 @@ pub const Rtc = struct {
         self.divisor.clear();
     }
 
-    /// Publish the binary time into the BCD counters firmware reads.
+    /// Publish the binary time into the BCD/weekday counters firmware reads.
     fn publish(self: *Rtc) void {
         self.reg[off.r64cnt] = self.r64 & r64_mask;
         self.reg[off.seccnt] = clock.bcd.fromBinary(self.now.second);
         self.reg[off.mincnt] = clock.bcd.fromBinary(self.now.minute);
         self.reg[off.hrcnt] = clock.bcd.fromBinary(self.now.hour);
+        self.reg[off.wkcnt] = self.weekday & weekday_mask;
         self.reg[off.daycnt] = clock.bcd.fromBinary(self.now.day);
         self.reg[off.moncnt] = clock.bcd.fromBinary(self.now.month);
         self.reg[off.yrcnt] = clock.bcd.fromBinary(self.now.year);
     }
 
-    /// Reload the binary time from counters firmware has just written. The
-    /// edge state is taken from the new time without raising: setting the
-    /// clock onto the alarm value is not the counter reaching it.
+    /// Reload the binary time from counters firmware has just written.
     fn latch(self: *Rtc) void {
         self.now = .{
             .second = clock.bcd.toBinary(self.reg[off.seccnt]),
@@ -318,6 +333,7 @@ pub const Rtc = struct {
             .month = clock.bcd.toBinary(self.reg[off.moncnt]),
             .year = clock.bcd.toBinary(self.reg[off.yrcnt]),
         };
+        self.weekday = self.reg[off.wkcnt] & weekday_mask;
         self.matched = self.alarmMatches();
     }
 
@@ -332,13 +348,13 @@ pub const Rtc = struct {
         self.due_alarm = true;
     }
 
-    /// Every armed field has to agree, and at least one has to be armed:
-    /// an alarm nobody armed is not a match against a zeroed register file.
+    /// Every armed field has to agree, and at least one has to be armed.
     fn alarmMatches(self: *const Rtc) bool {
         if (!self.armed()) return false;
         return clock.alarm.agrees(self.reg[off.secar], self.now.second) and
             clock.alarm.agrees(self.reg[off.minar], self.now.minute) and
             clock.alarm.agrees(self.reg[off.hrar], self.now.hour) and
+            self.weekdayAgrees() and
             clock.alarm.agrees(self.reg[off.dayar], self.now.day) and
             clock.alarm.agrees(self.reg[off.monar], self.now.month) and
             self.yearAgrees();
@@ -346,8 +362,9 @@ pub const Rtc = struct {
 
     pub fn armed(self: *const Rtc) bool {
         const fields = [_]u8{
-            self.reg[off.secar], self.reg[off.minar], self.reg[off.hrar],
-            self.reg[off.dayar], self.reg[off.monar], self.reg[off.yraren],
+            self.reg[off.secar],  self.reg[off.minar], self.reg[off.hrar],
+            self.reg[off.wkar],   self.reg[off.dayar], self.reg[off.monar],
+            self.reg[off.yraren],
         };
         for (fields) |field| {
             if (clock.alarm.armed(field)) return true;
@@ -355,8 +372,13 @@ pub const Rtc = struct {
         return false;
     }
 
-    /// The year alarm keeps its value in RYRAR and its enable next door in
-    /// RYRAREN, the one field whose two halves live in different registers.
+    fn weekdayAgrees(self: *const Rtc) bool {
+        const wkar = self.reg[off.wkar];
+        if (!clock.alarm.armed(wkar)) return true;
+        return (wkar & weekday_mask) == (self.weekday & weekday_mask);
+    }
+
+    /// The year alarm keeps its value in RYRAR and its enable next door in RYRAREN.
     fn yearAgrees(self: *const Rtc) bool {
         if (!clock.alarm.armed(self.reg[off.yraren])) return true;
         return clock.bcd.toBinary(self.reg[off.yrar]) == self.now.year;
@@ -376,7 +398,7 @@ pub const Rtc = struct {
 
 fn isCalendar(offset: u32) bool {
     return switch (offset) {
-        off.seccnt, off.mincnt, off.hrcnt, off.daycnt, off.moncnt, off.yrcnt => true,
+        off.seccnt, off.mincnt, off.hrcnt, off.wkcnt, off.daycnt, off.moncnt, off.yrcnt => true,
         else => false,
     };
 }
@@ -456,7 +478,6 @@ test "R64CNT is read-only, where dev takes the store" {
 test "an alarm raises once on the match, not every second it stays matched" {
     var unit = rtc.Rtc.init();
     setTime(&unit, 0x10, 0x30, 0x00);
-    // Hour only: dev would re-raise for every second of the hour.
     write8(&unit, rtc.off.hrar, 0x80 | 0x10);
     write8(&unit, rtc.off.rcr1, rtc.control.aie);
     write8(&unit, rtc.off.rcr2, rtc.control.start);
@@ -512,16 +533,12 @@ test "the day and month alarms take part, where dev ignores them" {
     write8(&unit, rtc.off.dayar, 0x80 | 0x02);
     write8(&unit, rtc.off.rcr1, rtc.control.aie);
     write8(&unit, rtc.off.rcr2, rtc.control.start);
-    // Second 00 comes round twice inside this window, both of them on the
-    // first of the month. dev compares only hh:mm:ss, so it would raise on
-    // each; the armed day is what holds them back here.
     var ticks: u32 = 0;
     while (ticks < 122) : (ticks += 1) {
         unit.tick();
     }
     try std.testing.expectEqual(@as(u32, 0), unit.alarms);
     try std.testing.expectEqual(@as(u8, 1), unit.now.day);
-    // The same second, on the armed day, is the alarm.
     write8(&unit, rtc.off.rcr2, 0);
     write8(&unit, rtc.off.daycnt, 0x02);
     write8(&unit, rtc.off.seccnt, 0x58);
@@ -534,6 +551,33 @@ test "the day and month alarms take part, where dev ignores them" {
     try std.testing.expectEqual(@as(u8, 2), unit.now.day);
 }
 
+test "RWKCNT rolls 0..6 across midnight and RWKAR participates in alarm matching" {
+    var unit = rtc.Rtc.init();
+    setTime(&unit, 0x23, 0x59, 0x59);
+    write8(&unit, rtc.off.wkcnt, 6); // Saturday
+    write8(&unit, rtc.off.secar, 0x80 | 0x00);
+    write8(&unit, rtc.off.wkar, 0x80 | 0x00); // Sunday
+    write8(&unit, rtc.off.rcr1, rtc.control.aie);
+    write8(&unit, rtc.off.rcr2, rtc.control.start);
+
+    // Running write to RWKCNT is refused.
+    write8(&unit, rtc.off.wkcnt, 3);
+    try std.testing.expectEqual(@as(u32, 1), unit.refused_running);
+    try std.testing.expectEqual(@as(u8, 6), read8(&unit, rtc.off.wkcnt));
+
+    // Midnight rolls Saturday (6) -> Sunday (0) and matches RWKAR = 0.
+    unit.tick();
+    try std.testing.expectEqual(@as(u8, 0), read8(&unit, rtc.off.wkcnt));
+    try std.testing.expectEqual(@as(u32, 1), unit.alarms);
+
+    // Armed on Tuesday (2) while weekday is Sunday (0): must not match.
+    write8(&unit, rtc.off.wkar, 0x80 | 0x02);
+    write8(&unit, rtc.off.secar, 0x80 | 0x02);
+    unit.tick();
+    unit.tick();
+    try std.testing.expectEqual(@as(u32, 1), unit.alarms);
+}
+
 test "an armed year alarm needs RYRAREN, and disagrees on the wrong year" {
     var unit = rtc.Rtc.init();
     setTime(&unit, 0x00, 0x00, 0x00);
@@ -544,7 +588,6 @@ test "an armed year alarm needs RYRAREN, and disagrees on the wrong year" {
     write8(&unit, rtc.off.rcr2, rtc.control.start);
     unit.tick();
     try std.testing.expectEqual(@as(u32, 0), unit.alarms);
-    // Set the year to the armed one and the same second matches.
     write8(&unit, rtc.off.rcr2, 0);
     write8(&unit, rtc.off.yrcnt, 0x26);
     write8(&unit, rtc.off.seccnt, 0x00);
@@ -565,9 +608,9 @@ test "an alarm nobody armed never matches a zeroed register file" {
     try std.testing.expectEqual(@as(u32, 0), unit.matches);
 }
 
-test "PIE offers one periodic event per modelled second" {
+test "PIE with PES=1s offers one periodic event per modelled second" {
     var unit = rtc.Rtc.init();
-    write8(&unit, rtc.off.rcr1, rtc.control.pie);
+    write8(&unit, rtc.off.rcr1, rtc.control.pie | rtc.control.pes_1s);
     write8(&unit, rtc.off.rcr2, rtc.control.start);
     unit.tick();
     const due = unit.dueEvents();
@@ -578,11 +621,55 @@ test "PIE offers one periodic event per modelled second" {
     try std.testing.expectEqual(@as(u32, 3), unit.periodics);
 }
 
+test "RCR1.PES[3:0] controls periodic interrupt rates from disabled through 1/256s..2s" {
+    // PES = 0x0..0x5 -> disabled even when PIE = 1.
+    for (0..6) |pes| {
+        const rcr1: u8 = rtc.control.pie | (@as(u8, @intCast(pes)) << rtc.control.pes_shift);
+        try std.testing.expectEqual(@as(?u64, null), rtc.control.periodicPeriodNs(rcr1));
+        var disabled = rtc.Rtc.init();
+        disabled.pace.mode = .virtual;
+        write8(&disabled, rtc.off.rcr1, rcr1);
+        write8(&disabled, rtc.off.rcr2, rtc.control.start);
+        disabled.tickFor(2_000_000_000);
+        try std.testing.expectEqual(@as(u32, 0), disabled.periodics);
+        try std.testing.expectEqual(@as(usize, 0), disabled.dueEvents().len);
+    }
+
+    // PES = 0x6 (1/256 s = 3_906_250 ns): fires on a single sub-R64CNT interval.
+    var fast = rtc.Rtc.init();
+    fast.pace.mode = .virtual;
+    write8(&fast, rtc.off.rcr1, rtc.control.pie | rtc.control.pes_256hz);
+    write8(&fast, rtc.off.rcr2, rtc.control.start);
+    fast.tickFor(3_906_249);
+    try std.testing.expectEqual(@as(u32, 0), fast.periodics);
+    fast.tickFor(1);
+    try std.testing.expectEqual(@as(u32, 1), fast.periodics);
+    try std.testing.expectEqual(@as(usize, 1), fast.dueEvents().len);
+
+    // PES = 0xD (1/2 s = 500 ms): 4 events over 2 s.
+    var half = rtc.Rtc.init();
+    half.pace.mode = .virtual;
+    write8(&half, rtc.off.rcr1, rtc.control.pie | rtc.control.pes_2hz);
+    write8(&half, rtc.off.rcr2, rtc.control.start);
+    half.tickFor(2_000_000_000);
+    try std.testing.expectEqual(@as(u32, 4), half.periodics);
+
+    // PES = 0xF (2 s): fires once every 2 seconds in both virtual and boundary modes.
+    var slow = rtc.Rtc.init();
+    write8(&slow, rtc.off.rcr1, rtc.control.pie | rtc.control.pes_2s);
+    write8(&slow, rtc.off.rcr2, rtc.control.start);
+    slow.tick();
+    try std.testing.expectEqual(@as(u32, 0), slow.periodics);
+    slow.tick();
+    try std.testing.expectEqual(@as(u32, 1), slow.periodics);
+    try std.testing.expectEqual(@as(usize, 1), slow.dueEvents().len);
+}
+
 test "an alarm and a periodic in the same second are both offered" {
     var unit = rtc.Rtc.init();
     setTime(&unit, 0x00, 0x00, 0x00);
     write8(&unit, rtc.off.secar, 0x80 | 0x01);
-    write8(&unit, rtc.off.rcr1, rtc.control.aie | rtc.control.pie);
+    write8(&unit, rtc.off.rcr1, rtc.control.aie | rtc.control.pie | rtc.control.pes_1s);
     write8(&unit, rtc.off.rcr2, rtc.control.start);
     unit.tick();
     const due = unit.dueEvents();

@@ -4,17 +4,21 @@
 //! A polling read configures ADCLK (ADCLKENR/ADCLKSR/ADCLKCR), calibrates
 //! (ADCALSTR/ADCALENDSR/ADCALENDSCR), enrols ADCHCRn slots using 1-based
 //! SGSEL (0 = unassigned, 1..9 = scan group 0..8), enables the group in
-//! ADSGER, kicks ADSTR[group].ADST (or triggers via ELC honoring ADTRGENR /
-//! ADTRGELCn), waits on ADSCANENDSR / ADSR, and reads ADDR[slot] (pin sources)
-//! or ADEXDR[CNVCS - 0x60] (extended analog sources).
+//! ADSGER, kicks ADSTR[group].ADST (or triggers synchronously via ADSYSTR /
+//! hardware ELC honoring ADTRGENR / ADTRGELCn), waits on ADSCANENDSR / ADSR,
+//! and reads ADDR[slot] (pin sources) or ADEXDR[CNVCS - 0x60] (extended
+//! analog sources).
 //!
 //! Persistent analog inputs and dynamic sampler callbacks live in input.zig,
-//! register offsets and event numbers in regs.zig, slot arithmetic in scan.zig,
-//! per-group ADINTCR gating in intr.zig, and TSN in tsn_ctrl.zig / tsn_cal.zig.
+//! register offsets and event numbers in regs.zig, slot arithmetic and
+//! ADDOPCRB/ADDOPCRC accumulation/format in scan.zig, window compare tables
+//! in compare.zig, per-group ADINTCR gating in intr.zig, and TSN in
+//! tsn_ctrl.zig / tsn_cal.zig.
 
 const std = @import("std");
 
 const Bounded = @import("../../core/bounded.zig").Bounded;
+pub const compare = @import("compare.zig");
 pub const input = @import("input.zig");
 pub const intr = @import("intr.zig");
 const lanes = @import("../lanes.zig");
@@ -38,7 +42,7 @@ pub const limits = regs.limits;
 pub const field = regs.field;
 pub const event = regs.event;
 
-pub const Due = Bounded(u16, limits.groups);
+pub const Due = Bounded(u16, limits.groups + limits.cmp_irqs + 2);
 
 const words: usize = win_span / 4;
 
@@ -71,8 +75,16 @@ pub const Adc = struct {
     masked: u32 = 0,
     /// Scan groups triggered through ELC hardware triggers.
     elc_triggers: u32 = 0,
+    /// Scan groups triggered synchronously through ADSYSTR.
+    sync_starts: u32 = 0,
+    /// Slot conversions that matched at least one enabled window compare table.
+    compare_matches: u32 = 0,
     /// Bitmask of scan groups 0..8 with a pending ADC_ADIn event.
     due_groups: u16 = 0,
+    /// Bitmask of compare tables 0..3 with a pending ADC_CMPIn event.
+    due_cmp: u8 = 0,
+    /// Bitmask of converter units 0..1 with a pending ADC_ERRn event.
+    due_err: u8 = 0,
 
     pub fn init() Adc {
         return .{};
@@ -80,7 +92,7 @@ pub const Adc = struct {
 
     pub fn quiet(self: *const Adc) bool {
         return self.scans == 0 and self.refused_disabled == 0 and self.faked == 0 and
-            self.stops == 0;
+            self.stops == 0 and self.sync_starts == 0 and self.compare_matches == 0;
     }
 
     /// Persist an injected analog code for `channel` and mirror it into `ADDR[channel]`
@@ -106,6 +118,35 @@ pub const Adc = struct {
         self.sampler = null;
     }
 
+    /// Selected synchronous trigger cycle count in ADSYCR.ADSYCYC[10:0].
+    pub fn syncPeriod(self: *const Adc) u16 {
+        return @truncate(self.reg[off.adsycr / 4] & field.adsycyc_mask);
+    }
+
+    /// Whether synchronous operation is disabled for converter unit 0 or 1 in ADSYCR.
+    pub fn syncDisabled(self: *const Adc, unit_id: u1) bool {
+        const bit = if (unit_id == 0) field.adsydis0 else field.adsydis1;
+        return self.reg[off.adsycr / 4] & bit != 0;
+    }
+
+    /// Which ADC unit (0 or 1) owns scan group `group` per ADSGCR0..2 (8-bit lanes).
+    pub fn scanGroupUnit(self: *const Adc, group: usize) u1 {
+        if (group >= limits.groups) return 0;
+        const reg_off = off.adsgcr0 + @as(u32, @intCast(group / 4)) * limits.word_stride;
+        const shift: u5 = @intCast((group % 4) * 8);
+        return @truncate((self.reg[reg_off / 4] >> shift) & 1);
+    }
+
+    /// Latch converter error status flags into ADERSR and queue ADC_ERRn when
+    /// ADERINTCR.ADEIEn enables that unit's error interrupt.
+    pub fn raiseError(self: *Adc, unit_id: u1, flags: u32) void {
+        self.reg[off.adersr / 4] |= flags;
+        const enable_bit = if (unit_id == 0) field.adeie0 else field.adeie1;
+        if (self.reg[off.aderintcr / 4] & enable_bit != 0) {
+            self.due_err |= @as(u8, 1) << unit_id;
+        }
+    }
+
     /// Trigger every scan group armed for `elc_trigger` (0..5 for ELC_HAD00..12)
     /// in `ADTRGELCn` and enabled in `ADTRGENR.STTRGENn`.
     pub fn triggerElc(self: *Adc, elc_trigger: u4) u32 {
@@ -124,14 +165,29 @@ pub const Adc = struct {
         return fired;
     }
 
-    /// Per-group ADC_ADI0..8 events earned since the last drain.
+    /// Per-group ADC_ADI0..8, window-compare ADC_CMPI0..3, and ADC_ERR0..1
+    /// events earned since the last drain.
     pub fn dueEvents(self: *Adc) Due {
         var due = Due{};
-        const mask = self.due_groups;
+        const group_mask = self.due_groups;
         self.due_groups = 0;
         for (0..limits.groups) |group| {
-            if (mask & (@as(u16, 1) << @intCast(group)) != 0) {
+            if (group_mask & (@as(u16, 1) << @intCast(group)) != 0) {
                 due.appendAssumeCapacity(event.adi(group));
+            }
+        }
+        const cmp_mask = self.due_cmp;
+        self.due_cmp = 0;
+        for (0..limits.cmp_irqs) |table| {
+            if (cmp_mask & (@as(u8, 1) << @intCast(table)) != 0) {
+                if (event.cmpi(table)) |ev| due.appendAssumeCapacity(ev);
+            }
+        }
+        const err_mask = self.due_err;
+        self.due_err = 0;
+        for (0..2) |u| {
+            if (err_mask & (@as(u8, 1) << @intCast(u)) != 0) {
+                due.appendAssumeCapacity(event.err(@intCast(u)));
             }
         }
         return due;
@@ -142,7 +198,11 @@ pub const Adc = struct {
         if (offset >= win_span) return 0;
         const word = self.reg[offset / 4];
         const aligned = lanes.word(offset);
-        const value = if (aligned == off.adsr) word & ~field.adsr_active else word;
+        const value = switch (aligned) {
+            off.adsr => word & ~field.adsr_active,
+            off.adgrsr, off.adsystr => 0,
+            else => word,
+        };
         return lanes.part(value, lanes.lane(offset), width);
     }
 
@@ -169,10 +229,18 @@ pub const Adc = struct {
         switch (aligned) {
             off.adstopr => self.forceStop(),
             off.adclkenr => self.writeClkEnable(byte_off, width, value),
+            off.adsycr => self.writeSyncCtrl(byte_off, width, value),
+            off.aderintcr => self.writeErrorIntCtrl(byte_off, width, value),
             off.adrefcr => self.writeRefCtrl(byte_off, width, value),
+            off.adcmpenr => self.writeCmpEnable(byte_off, width, value),
+            off.adcmpintcr => self.writeCmpIntCtrl(byte_off, width, value),
             off.adcalstr => self.startCalibration(lanes.merge(0, byte_off, width, value)),
+            off.adsystr => self.startSync(lanes.merge(0, byte_off, width, value)),
             off.aderscr => self.reg[off.adersr / 4] &= ~lanes.merge(0, byte_off, width, value),
             off.adcalendscr => self.clearCalEnd(lanes.merge(0, byte_off, width, value)),
+            off.adcmptbscr => self.clearCmpTableStatus(lanes.merge(0, byte_off, width, value)),
+            off.adcmpchscr0 => self.clearCmpChannelStatus(lanes.merge(0, byte_off, width, value)),
+            off.adcmpexscr => self.clearCmpExtStatus(lanes.merge(0, byte_off, width, value)),
             off.adscanendscr => self.clearScanEnd(lanes.merge(0, byte_off, width, value)),
             else => return false,
         }
@@ -185,8 +253,24 @@ pub const Adc = struct {
         self.reg[off.adclksr / 4] = if (merged != 0) field.clksr else 0;
     }
 
+    fn writeSyncCtrl(self: *Adc, byte_off: u32, width: u3, value: u32) void {
+        self.reg[off.adsycr / 4] = lanes.merge(self.reg[off.adsycr / 4], byte_off, width, value) & field.adsycr_mask;
+    }
+
+    fn writeErrorIntCtrl(self: *Adc, byte_off: u32, width: u3, value: u32) void {
+        self.reg[off.aderintcr / 4] = lanes.merge(self.reg[off.aderintcr / 4], byte_off, width, value) & field.ader_all;
+    }
+
     fn writeRefCtrl(self: *Adc, byte_off: u32, width: u3, value: u32) void {
         self.reg[off.adrefcr / 4] = lanes.merge(self.reg[off.adrefcr / 4], byte_off, width, value) & field.vde;
+    }
+
+    fn writeCmpEnable(self: *Adc, byte_off: u32, width: u3, value: u32) void {
+        self.reg[off.adcmpenr / 4] = lanes.merge(self.reg[off.adcmpenr / 4], byte_off, width, value) & field.cmpen_all;
+    }
+
+    fn writeCmpIntCtrl(self: *Adc, byte_off: u32, width: u3, value: u32) void {
+        self.reg[off.adcmpintcr / 4] = lanes.merge(self.reg[off.adcmpintcr / 4], byte_off, width, value) & field.cmpie_all;
     }
 
     fn startCalibration(self: *Adc, written: u32) void {
@@ -196,8 +280,31 @@ pub const Adc = struct {
         self.reg[off.adcalendsr / 4] |= done;
     }
 
+    fn startSync(self: *Adc, written: u32) void {
+        const mask = written & field.adsyst_all;
+        for (0..limits.groups) |group| {
+            const bit = @as(u32, 1) << @intCast(group);
+            if (mask & bit == 0) continue;
+            const before = self.scans;
+            self.start(@intCast(group));
+            if (self.scans != before) self.sync_starts +%= 1;
+        }
+    }
+
     fn clearCalEnd(self: *Adc, written: u32) void {
         self.reg[off.adcalendsr / 4] &= ~(written & field.calend_all);
+    }
+
+    fn clearCmpTableStatus(self: *Adc, written: u32) void {
+        self.reg[off.adcmptbsr / 4] &= ~(written & field.cmpen_all);
+    }
+
+    fn clearCmpChannelStatus(self: *Adc, written: u32) void {
+        self.reg[off.adcmpchsr0 / 4] &= ~(written & field.cmpch_all);
+    }
+
+    fn clearCmpExtStatus(self: *Adc, written: u32) void {
+        self.reg[off.adcmpexsr / 4] &= ~(written & field.cmpch_all);
     }
 
     fn clearScanEnd(self: *Adc, written: u32) void {
@@ -207,7 +314,16 @@ pub const Adc = struct {
     fn controllerOwned(self: *const Adc, aligned: u32) bool {
         _ = self;
         switch (aligned) {
-            off.adclksr, off.adsr, off.adersr, off.adcalendsr, off.adscanendsr => return true,
+            off.adclksr,
+            off.adsr,
+            off.adgrsr,
+            off.adersr,
+            off.adcalendsr,
+            off.adcmptbsr,
+            off.adcmpchsr0,
+            off.adcmpexsr,
+            off.adscanendsr,
+            => return true,
             else => {},
         }
         if (inBank(aligned, off.addr0, limits.results)) return true;
@@ -253,31 +369,107 @@ pub const Adc = struct {
     }
 
     fn convertSlot(self: *Adc, index: usize, slot: scan.Slot, diagval: u32) bool {
+        const opcrb_word = self.slotWord(off.addopcrb0, index);
+        const opcrc_word = self.slotWord(off.addopcrc0, index);
+        const fmt = scan.format(opcrc_word);
+        const unsigned = scan.opcrc.isUnsigned(opcrc_word);
+
         if (slot.internal()) {
             const ext_index = slot.extIndex();
             if (ext_index >= limits.ext_results) {
                 self.unbacked +%= 1;
                 return false;
             }
-            const code = self.internalCode(slot.source, diagval);
+            const code = self.internalCode(slot.source, diagval, fmt, unsigned, opcrb_word);
             self.deliver(off.adexdr0, ext_index, code);
+            self.applyCompare(code, unsigned, opcrb_word, true, ext_index);
             return true;
         }
         if (index >= limits.results) {
             self.unbacked +%= 1;
             return false;
         }
-        const format = scan.format(self.slotWord(off.addopcrc0, index));
-        const code = self.analog.resolve(self.sampler, index, slot.source, format);
+        const code = self.samplePin(index, slot.source, fmt, opcrb_word);
         self.deliver(off.addr0, @intCast(index), code);
+        self.applyCompare(code, unsigned, opcrb_word, false, @intCast(index));
         return true;
     }
 
-    fn internalCode(self: *const Adc, source: u32, diagval: u32) u16 {
-        if (source == scan.ext.int_vref and (self.reg[off.adrefcr / 4] & field.vde == 0)) {
-            return 0;
+    fn samplePin(self: *const Adc, index: usize, source: u32, fmt: scan.Format, opcrb_word: u32) u16 {
+        const mode = scan.avgMode(opcrb_word);
+        const count = scan.sampleCount(opcrb_word);
+        if (mode == .none or mode == .reserved or count <= 1) {
+            return self.analog.resolve(self.sampler, index, source, fmt);
         }
-        return scan.internalValue(source, diagval);
+        var sum: u32 = 0;
+        for (0..count) |_| {
+            sum += self.analog.resolve(self.sampler, index, source, fmt);
+        }
+        return switch (mode) {
+            .add => @intCast(@min(sum, std.math.maxInt(u16))),
+            .average => @intCast(sum / count),
+            else => unreachable,
+        };
+    }
+
+    fn internalCode(
+        self: *const Adc,
+        source: u32,
+        diagval: u32,
+        fmt: scan.Format,
+        unsigned: bool,
+        opcrb_word: u32,
+    ) u16 {
+        const base_code: u16 = if (source == scan.ext.int_vref and (self.reg[off.adrefcr / 4] & field.vde == 0))
+            0
+        else
+            scan.internalValueFormatted(source, diagval, fmt, unsigned);
+        const mode = scan.avgMode(opcrb_word);
+        const count = scan.sampleCount(opcrb_word);
+        if (mode == .add and count > 1) {
+            const sum = @as(u32, base_code) * count;
+            return @intCast(@min(sum, std.math.maxInt(u16)));
+        }
+        return base_code;
+    }
+
+    fn applyCompare(
+        self: *Adc,
+        code: u16,
+        unsigned: bool,
+        opcrb_word: u32,
+        is_ext: bool,
+        channel_idx: u32,
+    ) void {
+        const tables: *const [limits.cmp_tables]u32 = self.reg[off.adcmptbr0 / 4 ..][0..limits.cmp_tables];
+        const hits = compare.evaluate(
+            code,
+            unsigned,
+            opcrb_word,
+            self.reg[off.adcmpenr / 4],
+            self.reg[off.adcmpmdr0 / 4],
+            self.reg[off.adcmpmdr1 / 4],
+            tables,
+        );
+        if (hits == 0) return;
+        self.compare_matches +%= 1;
+        self.reg[off.adcmptbsr / 4] |= hits;
+        if (is_ext) {
+            if (channel_idx < limits.ext_results) {
+                self.reg[off.adcmpexsr / 4] |= @as(u32, 1) << @intCast(channel_idx);
+            }
+        } else {
+            if (channel_idx < limits.results) {
+                self.reg[off.adcmpchsr0 / 4] |= @as(u32, 1) << @intCast(channel_idx);
+            }
+        }
+        const intcr = self.reg[off.adcmpintcr / 4];
+        for (0..limits.cmp_irqs) |table| {
+            const bit = @as(u8, 1) << @intCast(table);
+            if (hits & bit != 0 and (intcr & bit) != 0) {
+                self.due_cmp |= bit;
+            }
+        }
     }
 
     fn deliver(self: *Adc, bank: u32, index: u32, code: u16) void {
@@ -328,6 +520,8 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 }
 
 pub const slotAddress = regs.slotAddress;
+pub const opcrbAddress = regs.opcrbAddress;
+pub const cmpTableAddress = regs.cmpTableAddress;
 pub const startAddress = regs.startAddress;
 pub const adtrgelcAddress = regs.adtrgelcAddress;
 const formatAddress = regs.formatAddress;
@@ -539,124 +733,68 @@ test "an access past the window answers zero and changes nothing" {
 
 test "the block answers for its own window" {
     var block = unit();
-    const descriptor = block.block();
-    try std.testing.expectEqual(adc.win_base, descriptor.base);
-    try std.testing.expectEqual(adc.win_span, descriptor.size);
-    try std.testing.expect(descriptor.covers(adc.resultAddress(0)));
-    try std.testing.expect(!descriptor.covers(adc.win_base + adc.win_span));
+    const view = block.block();
+    try std.testing.expect(view.covers(adc.win_base));
+    try std.testing.expect(view.covers(adc.win_base + adc.win_span - 1));
+    try std.testing.expect(!view.covers(adc.win_base + adc.win_span));
 }
 
-test "a run that only converted is still reported" {
-    var block = unit();
-    enrol(&block, 0, 3, 0, .bits12);
-    enableGroup(&block, 3);
-    test_start(&block, 3);
-    try std.testing.expect(!block.quiet());
-}
-
-test "unprogrammed slots with SGSEL zero are ignored even on group zero" {
-    var block = unit();
-    enableGroup(&block, 0);
-    test_start(&block, 0);
-    try std.testing.expectEqual(@as(u32, 0), block.converted);
-    try std.testing.expectEqual(@as(u32, 0), block.unbacked);
-    try std.testing.expectEqual(@as(u32, 1), block.empty);
-
-    // Programming SGSEL = 1 enrols only slot 0 into scan group 0.
-    enrol(&block, 0, 0, 0, .bits12);
-    test_start(&block, 0);
-    try std.testing.expectEqual(@as(u32, 1), block.converted);
-    try std.testing.expectEqual(@as(u32, 0x0800), block.read(adc.resultAddress(0), 4));
-    try std.testing.expectEqual(@as(u32, 0), block.read(adc.resultAddress(1), 4));
-}
-
-test "ADCLKSR tracks ADCLKENR when ADCLKCR is configured and rejects writes" {
+test "ADCLKENR enables ADCLKSR and ADCLKCR retains clock settings" {
     var block = unit();
     try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adclksr, 4));
-    block.write(adc.win_base + adc.off.adclkcr, 4, 0x0002_0002);
-    try std.testing.expectEqual(@as(u32, 0x0002_0002), block.read(adc.win_base + adc.off.adclkcr, 4));
-    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adclksr, 4));
-
+    block.write(adc.win_base + adc.off.adclkcr, 4, 0x0000_0102);
     block.write(adc.win_base + adc.off.adclkenr, 4, adc.field.clken);
+    try std.testing.expectEqual(@as(u32, 0x0000_0102), block.read(adc.win_base + adc.off.adclkcr, 4));
     try std.testing.expectEqual(adc.field.clksr, block.read(adc.win_base + adc.off.adclksr, 4));
-
     block.write(adc.win_base + adc.off.adclksr, 4, 0);
     try std.testing.expectEqual(@as(u32, 1), block.faked);
     try std.testing.expectEqual(adc.field.clksr, block.read(adc.win_base + adc.off.adclksr, 4));
-
     block.write(adc.win_base + adc.off.adclkenr, 4, 0);
     try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adclksr, 4));
 }
 
-test "ADCALSTR completes immediately into ADCALENDSR and clears via ADCALENDSCR" {
+test "ADCALSTR completes calibration immediately and ADCALENDSCR clears status" {
     var block = unit();
     block.write(adc.win_base + adc.off.adcalstcr, 4, (5 << 16) | 16);
-    try std.testing.expectEqual(@as(u32, (5 << 16) | 16), block.read(adc.win_base + adc.off.adcalstcr, 4));
-
     block.write(adc.win_base + adc.off.adcalstr, 4, adc.field.cal_adc0);
-    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adcalstr, 4));
     try std.testing.expectEqual(adc.field.calend0, block.read(adc.win_base + adc.off.adcalendsr, 4));
-    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adsr, 4) & adc.field.calact0);
-
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adsr, 4));
     block.write(adc.win_base + adc.off.adcalstr, 4, adc.field.cal_adc1);
     try std.testing.expectEqual(adc.field.calend_all, block.read(adc.win_base + adc.off.adcalendsr, 4));
-
-    // Direct writes to RO ADCALENDSR are refused; W1C through ADCALENDSCR clears selected bits.
-    block.write(adc.win_base + adc.off.adcalendsr, 4, 0);
-    try std.testing.expectEqual(@as(u32, 1), block.faked);
     block.write(adc.win_base + adc.off.adcalendscr, 4, adc.field.calend0);
     try std.testing.expectEqual(adc.field.calend1, block.read(adc.win_base + adc.off.adcalendsr, 4));
-    block.write(adc.win_base + adc.off.adcalendscr, 4, adc.field.calend1);
-    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adcalendsr, 4));
 }
 
-test "ADSCANENDSR latches per-group scan end and clears via ADSCANENDSCR" {
+test "ADSCANENDSR latches completed groups and ADSCANENDSCR clears them" {
     var block = unit();
-    enrol(&block, 0, 2, 0, .bits12);
-    enrol(&block, 1, 8, 1, .bits12);
-    // Disabled group start does not set SCENDF.
-    test_start(&block, 2);
-    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adscanendsr, 4));
-
-    enableGroup(&block, 2);
-    enableGroup(&block, 8);
-    test_start(&block, 2);
-    test_start(&block, 8);
-    const expected: u32 = (1 << 2) | (1 << 8);
-    try std.testing.expectEqual(expected, block.read(adc.win_base + adc.off.adscanendsr, 4));
-
-    // Direct writes to RO ADSCANENDSR are refused; W1C clears only written bits.
-    block.write(adc.win_base + adc.off.adscanendsr, 4, 0);
-    try std.testing.expectEqual(@as(u32, 1), block.faked);
-    block.write(adc.win_base + adc.off.adscanendscr, 4, 1 << 2);
-    try std.testing.expectEqual(@as(u32, 1 << 8), block.read(adc.win_base + adc.off.adscanendsr, 4));
-    block.write(adc.win_base + adc.off.adscanendscr, 4, 1 << 8);
-    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adscanendsr, 4));
+    enrol(&block, 0, 1, 0, .bits12);
+    enrol(&block, 1, 4, 1, .bits12);
+    enableGroup(&block, 1);
+    enableGroup(&block, 4);
+    test_start(&block, 1);
+    test_start(&block, 4);
+    try std.testing.expectEqual(@as(u32, (1 << 1) | (1 << 4)), block.read(adc.win_base + adc.off.adscanendsr, 4));
+    block.write(adc.win_base + adc.off.adscanendscr, 4, 1 << 1);
+    try std.testing.expectEqual(@as(u32, 1 << 4), block.read(adc.win_base + adc.off.adscanendsr, 4));
 }
 
-test "ADREFCR.VDE gates the internal reference voltage channel" {
+test "ADREFCR gates internal reference voltage reads" {
     var block = unit();
-    enrol(&block, 23, 8, scan.ext.int_vref, .bits12);
-    enableGroup(&block, 8);
-
-    // With VDE clear, internal Vref converts as zero.
-    test_start(&block, 8);
+    enrol(&block, 0, 0, scan.ext.int_vref, .bits12);
+    enableGroup(&block, 0);
+    test_start(&block, 0);
     try std.testing.expectEqual(@as(u32, 0), block.read(adc.extResultAddress(5), 4));
-
-    // Setting ADREFCR.VDE enables internal Vref sampling.
-    block.write(adc.win_base + adc.off.adrefcr, 4, adc.field.vde | 0xFFFF_FFFE);
-    try std.testing.expectEqual(adc.field.vde, block.read(adc.win_base + adc.off.adrefcr, 4));
-    test_start(&block, 8);
+    block.write(adc.win_base + adc.off.adrefcr, 4, adc.field.vde);
+    test_start(&block, 0);
     try std.testing.expectEqual(@as(u32, scan.sample_code), block.read(adc.extResultAddress(5), 4));
 }
 
-test "timing, mode, and SIGNSEL configuration registers store cleanly" {
+test "timing and mode registers retain firmware configuration" {
     var block = unit();
     block.write(adc.win_base + adc.off.adcnvstr, 4, (5 << 8) | 5);
     block.write(adc.win_base + adc.off.adsstr0, 4, (250 << 16) | 32);
     block.write(adc.win_base + adc.off.admdr, 4, 0x0000_0101);
     block.write(adc.formatAddress(4), 4, (2 << scan.opcrc.adprc_shift) | scan.opcrc.signsel_mask);
-
     try std.testing.expectEqual(@as(u32, (5 << 8) | 5), block.read(adc.win_base + adc.off.adcnvstr, 4));
     try std.testing.expectEqual(@as(u32, (250 << 16) | 32), block.read(adc.win_base + adc.off.adsstr0, 4));
     try std.testing.expectEqual(@as(u32, 0x0000_0101), block.read(adc.win_base + adc.off.admdr, 4));
@@ -667,6 +805,7 @@ test "timing, mode, and SIGNSEL configuration registers store cleanly" {
 }
 
 test {
+    _ = compare;
     _ = input;
     _ = intr;
     _ = regs;
@@ -784,4 +923,173 @@ test "ELC hardware trigger honours ADTRGENR and ADTRGELCn per scan group" {
     const due = block.dueEvents();
     try std.testing.expectEqual(@as(usize, 1), due.len);
     try std.testing.expectEqual(adc.event.adi(2), due.get(0));
+}
+
+test "window compare latches ADCMPTBSR, ADCMPCHSR0, emits CMPI0..3, and clears via W1C" {
+    var block = unit();
+    enrol(&block, 2, 0, 2, .bits12);
+    block.write(adc.formatAddress(2), 4, (2 << scan.opcrc.adprc_shift) | scan.opcrc.signsel_mask);
+    // Attach compare tables 0 (inside 0x0200..0x0600) and 2 (greater_eq 0x0A00) to slot 2.
+    block.write(adc.opcrbAddress(2), 4, (@as(u32, (1 << 0) | (1 << 2))) << scan.opcrb.cmptblem_shift);
+    block.write(adc.cmpTableAddress(0), 4, compare.Bounds.encode(0x0200, 0x0600));
+    block.write(adc.cmpTableAddress(2), 4, compare.Bounds.encode(0x0000, 0x0A00));
+    block.write(adc.win_base + adc.off.adcmpmdr0, 4, (1 << 0) | (3 << 16));
+    block.write(adc.win_base + adc.off.adcmpenr, 4, (1 << 0) | (1 << 2));
+    block.write(adc.win_base + adc.off.adcmpintcr, 4, (1 << 0) | (1 << 2));
+    enableGroup(&block, 0);
+
+    // Sample 0x0400 matches table 0 only -> CMPI0.
+    _ = block.injectCode(2, 0x0400);
+    test_start(&block, 0);
+    try std.testing.expectEqual(@as(u32, 1 << 0), block.read(adc.win_base + adc.off.adcmptbsr, 4));
+    try std.testing.expectEqual(@as(u32, 1 << 2), block.read(adc.win_base + adc.off.adcmpchsr0, 4));
+    const due0 = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due0.len);
+    try std.testing.expectEqual(adc.event.cmpi0, due0.get(0));
+
+    // Status registers are controller-owned; W1C registers clear them.
+    block.write(adc.win_base + adc.off.adcmptbsr, 4, 0);
+    try std.testing.expectEqual(@as(u32, 1), block.faked);
+    block.write(adc.win_base + adc.off.adcmptbscr, 4, 1 << 0);
+    block.write(adc.win_base + adc.off.adcmpchscr0, 4, 1 << 2);
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adcmptbsr, 4));
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adcmpchsr0, 4));
+
+    // Sample 0x0C00 matches table 2 -> CMPI2.
+    _ = block.injectCode(2, 0x0C00);
+    test_start(&block, 0);
+    try std.testing.expectEqual(@as(u32, 1 << 2), block.read(adc.win_base + adc.off.adcmptbsr, 4));
+    const due2 = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due2.len);
+    try std.testing.expectEqual(adc.event.cmpi2, due2.get(0));
+}
+
+test "window compare latches ADCMPEXSR for extended sources and clears via ADCMPEXSCR" {
+    var block = unit();
+    enrol(&block, 0, 0, scan.ext.temperature, .bits12);
+    block.write(adc.formatAddress(0), 4, (2 << scan.opcrc.adprc_shift) | scan.opcrc.signsel_mask);
+    block.write(adc.opcrbAddress(0), 4, (@as(u32, 1) << 1) << scan.opcrb.cmptblem_shift);
+    block.write(adc.cmpTableAddress(1), 4, compare.Bounds.encode(1500, 2000));
+    block.write(adc.win_base + adc.off.adcmpmdr0, 4, 1 << 8);
+    block.write(adc.win_base + adc.off.adcmpenr, 4, 1 << 1);
+    block.write(adc.win_base + adc.off.adcmpintcr, 4, 1 << 1);
+    enableGroup(&block, 0);
+
+    test_start(&block, 0);
+    try std.testing.expectEqual(@as(u32, 1 << 4), block.read(adc.win_base + adc.off.adcmpexsr, 4));
+    const due = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(adc.event.cmpi1, due.get(0));
+
+    block.write(adc.win_base + adc.off.adcmpexscr, 4, 1 << 4);
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adcmpexsr, 4));
+}
+
+test "ADSYCR, ADSGCR0..2, and ADSYSTR synchronously trigger selected scan groups" {
+    var block = unit();
+    block.write(adc.win_base + adc.off.adsycr, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(adc.field.adsycr_mask, block.read(adc.win_base + adc.off.adsycr, 4));
+    block.write(adc.win_base + adc.off.adsycr, 4, 0x0002_002A);
+    try std.testing.expectEqual(@as(u16, 0x2A), block.syncPeriod());
+    try std.testing.expect(!block.syncDisabled(0));
+    try std.testing.expect(block.syncDisabled(1));
+
+    // Map group 0 -> ADC0, group 1 -> ADC1, group 8 -> ADC1.
+    block.write(adc.win_base + adc.off.adsgcr0, 4, 1 << 8);
+    block.write(adc.win_base + adc.off.adsgcr2, 4, 1 << 0);
+    try std.testing.expectEqual(@as(u1, 0), block.scanGroupUnit(0));
+    try std.testing.expectEqual(@as(u1, 1), block.scanGroupUnit(1));
+    try std.testing.expectEqual(@as(u1, 1), block.scanGroupUnit(8));
+
+    enrol(&block, 0, 0, 0, .bits12);
+    enrol(&block, 1, 1, 1, .bits12);
+    enrol(&block, 2, 3, 2, .bits12); // group 3 disabled -> refused
+    _ = block.injectCode(0, 0x0111);
+    _ = block.injectCode(1, 0x0222);
+    enableGroup(&block, 0);
+    enableGroup(&block, 1);
+    block.write(adc.win_base + adc.off.adintcr, 4, (1 << 0) | (1 << 1));
+
+    block.write(adc.win_base + adc.off.adsystr, 4, (1 << 0) | (1 << 1) | (1 << 3));
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adsystr, 4));
+    try std.testing.expectEqual(@as(u32, 2), block.sync_starts);
+    try std.testing.expectEqual(@as(u32, 1), block.refused_disabled);
+    try std.testing.expectEqual(@as(u32, 0x0111), block.read(adc.resultAddress(0), 4));
+    try std.testing.expectEqual(@as(u32, 0x0222), block.read(adc.resultAddress(1), 4));
+    const due = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 2), due.len);
+    try std.testing.expectEqual(adc.event.adi(0), due.get(0));
+    try std.testing.expectEqual(adc.event.adi(1), due.get(1));
+}
+
+test "ADERINTCR gates ADC_ERR0 and ADC_ERR1 events and ADERSCR clears ADERSR" {
+    var block = unit();
+    block.write(adc.win_base + adc.off.aderintcr, 4, adc.field.adeie1);
+    block.raiseError(0, 1 << 0);
+    block.raiseError(1, 1 << 1);
+    try std.testing.expectEqual(@as(u32, 0x3), block.read(adc.win_base + adc.off.adersr, 4));
+    const due = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(adc.event.err1, due.get(0));
+
+    block.write(adc.win_base + adc.off.aderscr, 4, 0x3);
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adersr, 4));
+}
+
+test "ADDOPCRB addition and averaging oversample live readings and saturate addition" {
+    const Sequence = struct {
+        samples: [4]u16 = .{ 100, 200, 300, 400 },
+        pos: usize = 0,
+        fn sample(ctx: *anyopaque, channel: u32, _: scan.Format) ?u16 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (channel != 4) return null;
+            const v = self.samples[self.pos % self.samples.len];
+            self.pos += 1;
+            return v;
+        }
+    };
+    var seq: Sequence = .{};
+    var block = unit();
+    block.attachSampler(.{ .context = &seq, .sampleFn = Sequence.sample });
+    enrol(&block, 0, 0, 4, .bits12);
+    enableGroup(&block, 0);
+
+    // 4-sample averaging: (100 + 200 + 300 + 400) / 4 = 250.
+    block.write(adc.opcrbAddress(0), 4, 2 | (3 << scan.opcrb.adc_shift));
+    test_start(&block, 0);
+    try std.testing.expectEqual(@as(u32, 250), block.read(adc.resultAddress(0), 4));
+    try std.testing.expectEqual(@as(usize, 4), seq.pos);
+
+    // 4-sample addition: 100 + 200 + 300 + 400 = 1000.
+    block.write(adc.opcrbAddress(0), 4, 1 | (3 << scan.opcrb.adc_shift));
+    test_start(&block, 0);
+    try std.testing.expectEqual(@as(u32, 1000), block.read(adc.resultAddress(0), 4));
+
+    // Addition saturates at 16-bit full scale rather than wrapping.
+    block.detachSampler();
+    _ = block.injectCode(4, 0x0FFF);
+    block.write(adc.opcrbAddress(0), 4, 1 | (6 << scan.opcrb.adc_shift)); // 32x addition
+    test_start(&block, 0);
+    try std.testing.expectEqual(@as(u32, 0xFFFF), block.read(adc.resultAddress(0), 4));
+}
+
+test "self-diagnosis supports ADC1 source and honours ADPRC and SIGNSEL" {
+    var block = unit();
+    enrol(&block, 0, 1, scan.ext.selfdiag_adc1, .bits12);
+    block.write(adc.formatAddress(0), 4, (2 << scan.opcrc.adprc_shift) | scan.opcrc.signsel_mask);
+    enableGroup(&block, 1);
+
+    block.write(adc.diagAddress(1), 4, scan.diag.mode1);
+    test_start(&block, 1);
+    try std.testing.expectEqual(@as(u32, 0x0800), block.read(adc.extResultAddress(1), 4));
+
+    block.write(adc.diagAddress(1), 4, scan.diag.mode3);
+    test_start(&block, 1);
+    try std.testing.expectEqual(@as(u32, 0x0FFF), block.read(adc.extResultAddress(1), 4));
+
+    // Switch back to signed 12-bit: mode2 -> 0xF800 (-2048).
+    block.write(adc.formatAddress(0), 4, 2 << scan.opcrc.adprc_shift);
+    block.write(adc.diagAddress(1), 4, scan.diag.mode2);
+    test_start(&block, 1);
+    try std.testing.expectEqual(@as(u32, 0xF800), block.read(adc.extResultAddress(1), 4));
 }

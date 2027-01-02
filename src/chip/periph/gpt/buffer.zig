@@ -1,50 +1,19 @@
-//! GTBER: the compare a channel takes up at the end of a cycle.
+//! GTBER: single and double compare-buffer transfers (GTCCRC/D -> GTCCRA and
+//! GTCCRE/F -> GTCCRB) at cycle end or via forcible GTBER.CCRSWT.
 //!
-//! GTBER sits at +0x40 (ra8_hal/regs/gpt.zig, `R_GPT0.GTBER`, "Buffer Enable").
-//! Its CCRA field is bits 16..17 and its CCRB field is bits 18..19, and
-//! setting the lower bit of a pair selects single-buffer operation: the value
-//! firmware parked in the buffer register moves into the live compare at the
-//! end of the counting cycle. That is ra8_hal/gpt.zig's `ra8_gpt_buffer_bits_t`
-//! (`ra8_gpt_gtber_ccra_single` 0x0001_0000, `ra8_gpt_gtber_ccrb_single`
-//! 0x0004_0000), citing HUM Ch 22.2.17 "GTBER" p 932..935. The buffer that
-//! feeds GTCCRA is GTCCR[2] at +0x54 and the one that feeds GTCCRB is
-//! GTCCR[3] at +0x58; the driver names them C and E (`ra8_gpt_ccr_idx_t`,
-//! HUM Ch 22.2.20 "GTCCRA..F" p 938).
+//! GTBER sits at +0x40 (HUM Ch 22.2.17; FSP R_GPT0_Type):
+//!   BD0     [0]     1 disables GTCCR buffer operation
+//!   BD1     [1]     1 disables GTPR buffer operation
+//!   CCRA    [17:16] 00=none, 01=single (GTCCRC->GTCCRA), 10/11=double (GTCCRD->GTCCRC->GTCCRA)
+//!   CCRB    [19:18] 00=none, 01=single (GTCCRE->GTCCRB), 10/11=double (GTCCRF->GTCCRE->GTCCRB)
+//!   PR      [21:20] 00=none, 01=single (GTPBR->GTPR), 10/11=double (GTPDBR->GTPBR->GTPR)
+//!   CCRSWT  [22]    write-1 forcible GTCCR buffer transfer (auto-clears, reads 0)
 //!
-//! The register was shadow storage here and both buffers were among the four
-//! compare/capture words compare.zig deliberately left alone, so nothing
-//! carried a parked value across. That is not a small gap: the HAL's only
-//! runtime duty setter never touches the live register at all.
-//! `ra8_gpt_duty_cycle_set` (ra8_hal/gpt.zig line 613) writes the new compare into
-//! GTCCR[2] or GTCCR[3] and asserts the matching GTBER bit, and
-//! `ra8_gpt_three_phase_set_duty` (line 833) does the same for all three
-//! motor channels. Against the old model every one of those calls returned
-//! success and changed nothing: GTCCRA kept the duty `ra8_gpt_init` gave it,
-//! GTST.TCFA went on matching the old value forever, and a driver ramping a
-//! motor read back a compare that never moved. The GPT file's own note said
-//! a buffered duty "takes effect at once", which was the optimistic reading;
-//! it never took effect.
-//!
-//! WHERE THE CYCLE ENDS. A saw's cycle ends where it wraps, a one-shot's at
-//! the single peak that stops it, and a triangle's when it comes back to
-//! zero, which is the whole up-and-down. The part is finer than that: HUM
-//! distinguishes crest from trough transfer for the triangle modes, and
-//! neither this tree nor ra8-firmware carries that table, so a triangle
-//! reloads at the trough here and nothing pretends to know what the crest
-//! variants do differently.
-//!
-//! THE PERIOD IS NOT HERE. GTPBR (+0x68) and the live GTPR are a pair of
-//! their own and live in src/chip/periph/gpt/period.zig, which hands the parked
-//! period over at the same cycle end this file hands the compares over. That
-//! transfer is unconditional, because the HAL documents the reload with no
-//! enable and no bit position for GTBER's period field exists in either
-//! tree; the reasoning is in that file's header.
-//!
-//! NOT MODELLED, AND NOT GUESSED: double buffering, which is the upper bit of
-//! each GTBER pair, so a pair selecting it gets the single-buffer transfer
-//! rather than an invented two-deep queue; GTBER's dead-time buffer field and
-//! GTPDBR (+0x6C), the period double buffer; and the buffer-transfer skipping
-//! in GTITC, which nothing in either tree programs.
+//! Register offsets (R_GPT0.GTCCR[0..5]):
+//!   GTCCRC (buffer_a) = +0x54 (GTCCR[2])
+//!   GTCCRE (buffer_b) = +0x58 (GTCCR[3])
+//!   GTCCRD (double_a) = +0x5C (GTCCR[4])
+//!   GTCCRF (double_b) = +0x60 (GTCCR[5])
 
 const std = @import("std");
 
@@ -52,43 +21,75 @@ const compare = @import("compare.zig");
 
 const chip_root = @import("../../root.zig");
 
-/// Where the register and its two buffers sit in a channel (ra8_hal/regs/gpt.zig).
+/// Where GTBER and the four compare buffer registers sit in a channel.
 pub const off = struct {
     pub const gtber: u32 = 0x40;
-    /// GTCCR[2], the buffer GTCCRA reloads from.
+    /// GTCCR[2] (GTCCRC), the single/first-stage buffer GTCCRA reloads from.
     pub const buffer_a: u32 = 0x54;
-    /// GTCCR[3], the buffer GTCCRB reloads from.
+    pub const gtccrc: u32 = buffer_a;
+    /// GTCCR[3] (GTCCRE), the single/first-stage buffer GTCCRB reloads from.
     pub const buffer_b: u32 = 0x58;
+    pub const gtccre: u32 = buffer_b;
+    /// GTCCR[4] (GTCCRD), the double buffer that shifts into GTCCRC.
+    pub const double_a: u32 = 0x5C;
+    pub const gtccrd: u32 = double_a;
+    /// GTCCR[5] (GTCCRF), the double buffer that shifts into GTCCRE.
+    pub const double_b: u32 = 0x60;
+    pub const gtccrf: u32 = double_b;
 };
 
-/// GTBER's buffer-enable fields (ra8_hal/gpt.zig, HUM Ch 22.2.17 p 932..935).
+/// GTBER's buffer-enable and forcible-transfer fields (HUM Ch 22.2.17).
 pub const field = struct {
-    const ccra: u32 = 0x0003_0000;
+    pub const bd0: u32 = 1 << 0;
+    pub const bd1: u32 = 1 << 1;
+    pub const ccra: u32 = 0x0003_0000;
     pub const ccrb: u32 = 0x000C_0000;
-    const ccra_single: u32 = 0x0001_0000;
-    const ccrb_single: u32 = 0x0004_0000;
+    pub const ccra_single: u32 = 0x0001_0000;
+    pub const ccra_double: u32 = 0x0002_0000;
+    pub const ccrb_single: u32 = 0x0004_0000;
+    pub const ccrb_double: u32 = 0x0008_0000;
+    pub const pr: u32 = 0x0030_0000;
+    pub const pr_single: u32 = 0x0010_0000;
+    pub const pr_double: u32 = 0x0020_0000;
+    pub const ccrswt: u32 = 1 << 22;
 };
 
-/// Which compare a buffer belongs to. The same two sides compare.zig
-/// names, so a caller never has to translate between the halves.
+/// Which compare a buffer belongs to.
 pub const Side = compare.Which;
 
-/// One channel's buffer registers and the enable word that governs them.
+/// One channel's compare buffer registers (GTCCRC/D, GTCCRE/F) and GTBER word.
 pub const Buffers = struct {
     ber: u32 = 0,
     a: u32 = 0,
     b: u32 = 0,
+    double_a: u32 = 0,
+    double_b: u32 = 0,
     /// Transfers made, so an image that parks a duty and never completes a
     /// cycle is distinguishable from one that did.
     reloads: u32 = 0,
 
-    /// Is this side's buffer enabled for the single-buffer transfer?
+    /// True when GTBER selects single-buffer operation (`01b`) for `side` and BD0 is clear.
     pub fn single(self: *const Buffers, side: Side) bool {
+        if (self.ber & field.bd0 != 0) return false;
+        return switch (side) {
+            .a => (self.ber & field.ccra) == field.ccra_single,
+            .b => (self.ber & field.ccrb) == field.ccrb_single,
+        };
+    }
+
+    /// True when GTBER selects double-buffer operation (`10b` or `11b`) for `side` and BD0 is clear.
+    pub fn double(self: *const Buffers, side: Side) bool {
+        if (self.ber & field.bd0 != 0) return false;
         const bit = switch (side) {
-            .a => field.ccra_single,
-            .b => field.ccrb_single,
+            .a => field.ccra_double,
+            .b => field.ccrb_double,
         };
         return self.ber & bit != 0;
+    }
+
+    /// True when either single- or double-buffer transfer is active for `side`.
+    pub fn enabled(self: *const Buffers, side: Side) bool {
+        return self.single(side) or self.double(side);
     }
 
     pub fn value(self: *const Buffers, side: Side) u32 {
@@ -105,14 +106,31 @@ pub const Buffers = struct {
         }
     }
 
-    /// The value this side takes up at the end of a cycle, or null when its
-    /// buffer is not enabled. A parked zero is handed over like any other
-    /// value, which disarms the compare, because that is what the register
-    /// says to do.
+    pub fn doubleValue(self: *const Buffers, side: Side) u32 {
+        return switch (side) {
+            .a => self.double_a,
+            .b => self.double_b,
+        };
+    }
+
+    pub fn setDouble(self: *Buffers, side: Side, new_value: u32) void {
+        switch (side) {
+            .a => self.double_a = new_value,
+            .b => self.double_b = new_value,
+        }
+    }
+
+    /// The value this side takes up at the end of a cycle (or forcible CCRSWT),
+    /// or null when its buffer is disabled. In double-buffer mode, GTCCRD/F
+    /// shifts into GTCCRC/E after GTCCRC/E is handed over to GTCCRA/B.
     pub fn take(self: *Buffers, side: Side) ?u32 {
-        if (!self.single(side)) return null;
+        if (!self.enabled(side)) return null;
+        const out = self.value(side);
+        if (self.double(side)) {
+            self.set(side, self.doubleValue(side));
+        }
         self.reloads +%= 1;
-        return self.value(side);
+        return out;
     }
 
     pub fn quiet(self: *const Buffers) bool {
@@ -120,11 +138,17 @@ pub const Buffers = struct {
     }
 };
 
-/// The buffer a channel-local offset belongs to, or null when the offset is
-/// neither of the two.
+/// The single-stage buffer (GTCCRC/GTCCRE) a channel-local offset belongs to.
 pub fn which(local: u32) ?Side {
     if (local >= off.buffer_a and local < off.buffer_a + 4) return .a;
     if (local >= off.buffer_b and local < off.buffer_b + 4) return .b;
+    return null;
+}
+
+/// The double-stage buffer (GTCCRD/GTCCRF) a channel-local offset belongs to.
+pub fn whichDouble(local: u32) ?Side {
+    if (local >= off.double_a and local < off.double_a + 4) return .a;
+    if (local >= off.double_b and local < off.double_b + 4) return .b;
     return null;
 }
 
@@ -159,6 +183,8 @@ test "a reset buffer set is empty and silent" {
     try testing.expect(set.quiet());
     try testing.expect(!set.single(.a));
     try testing.expect(!set.single(.b));
+    try testing.expect(!set.double(.a));
+    try testing.expect(!set.double(.b));
     try testing.expectEqual(@as(?u32, null), set.take(.a));
 }
 
@@ -194,28 +220,48 @@ test "the two buffers keep their own values" {
     try testing.expectEqual(@as(?u32, 9), set.take(.b));
 }
 
-test "double buffering falls back to the single transfer rather than guessing" {
+test "double buffering selects two-stage GTCCRD->GTCCRC->GTCCRA transfer and BD0 disables it" {
     const upper = buf.field.ccra & ~buf.field.ccra_single;
     var set = buf.Buffers{ .ber = upper };
     try testing.expect(!set.single(.a));
+    try testing.expect(set.double(.a));
+    try testing.expect(set.enabled(.a));
+
+    set.set(.a, 0x2000);
+    set.setDouble(.a, 0x3000);
+    try testing.expectEqual(@as(?u32, 0x2000), set.take(.a));
+    try testing.expectEqual(@as(u32, 0x3000), set.value(.a));
+    try testing.expectEqual(@as(?u32, 0x3000), set.take(.a));
+
+    // BD0 = 1 suppresses GTCCR buffer operation even with CCRA/CCRB set.
+    set.ber |= buf.field.bd0;
+    try testing.expect(!set.enabled(.a));
+    try testing.expectEqual(@as(?u32, null), set.take(.a));
 }
 
-test "only the two buffer words belong to this file" {
+test "single and double buffer offsets map to their respective sides" {
     try testing.expectEqual(buf.Side.a, buf.which(buf.off.buffer_a).?);
     try testing.expectEqual(buf.Side.a, buf.which(buf.off.buffer_a + 3).?);
     try testing.expectEqual(buf.Side.b, buf.which(buf.off.buffer_b).?);
     try testing.expectEqual(@as(?buf.Side, null), buf.which(test_compare.off.gtccra));
     try testing.expectEqual(@as(?buf.Side, null), buf.which(0x5C));
+    try testing.expectEqual(buf.Side.a, buf.whichDouble(buf.off.double_a).?);
+    try testing.expectEqual(buf.Side.b, buf.whichDouble(buf.off.double_b).?);
+    try testing.expectEqual(@as(?buf.Side, null), buf.whichDouble(buf.off.buffer_a));
 }
 
-test "GTBER and both buffers read back what was written" {
+test "GTBER and all four compare buffers read back what was written" {
     var unit = gpt.Gpt.init();
     unit.write(ch0 + buf.off.gtber, 4, buf.field.ccra_single);
     unit.write(ch0 + buf.off.buffer_a, 4, 0xDEAD);
     unit.write(ch0 + buf.off.buffer_b, 4, 0xBEEF);
+    unit.write(ch0 + buf.off.double_a, 4, 0xCAFE);
+    unit.write(ch0 + buf.off.double_b, 4, 0xBABE);
     try testing.expectEqual(buf.field.ccra_single, unit.read(ch0 + buf.off.gtber, 4));
     try testing.expectEqual(@as(u32, 0xDEAD), unit.read(ch0 + buf.off.buffer_a, 4));
     try testing.expectEqual(@as(u32, 0xBEEF), unit.read(ch0 + buf.off.buffer_b, 4));
+    try testing.expectEqual(@as(u32, 0xCAFE), unit.read(ch0 + buf.off.double_a, 4));
+    try testing.expectEqual(@as(u32, 0xBABE), unit.read(ch0 + buf.off.double_b, 4));
 }
 
 test "a parked compare does not disturb the live one before the cycle ends" {
@@ -238,6 +284,43 @@ test "a saw takes the parked compare up at its wrap" {
     unit.write(ch0 + gpt.off.gtstr, 4, 1);
     try testing.expect(until(&unit, gpt.status.tcfpo, 8));
     try testing.expectEqual(@as(u32, 0x2000), unit.read(ch0 + test_compare.off.gtccra, 4));
+}
+
+test "double-buffer mode shifts GTCCRD->GTCCRC->GTCCRA and GTCCRF->GTCCRE->GTCCRB across two cycles" {
+    var unit = gpt.Gpt.init();
+    unit.write(ch0 + test_compare.off.gtccra, 4, 0x1000);
+    unit.write(ch0 + buf.off.gtccrc, 4, 0x2000);
+    unit.write(ch0 + buf.off.gtccrd, 4, 0x3000);
+    unit.write(ch0 + test_compare.off.gtccrb, 4, 0x1100);
+    unit.write(ch0 + buf.off.gtccre, 4, 0x2200);
+    unit.write(ch0 + buf.off.gtccrf, 4, 0x3300);
+    unit.write(ch0 + buf.off.gtber, 4, buf.field.ccra_double | buf.field.ccrb_double);
+    unit.write(ch0 + gpt.off.gtpr, 4, 0x4000);
+    unit.write(ch0 + gpt.off.gtstr, 4, 1);
+
+    // Cycle 1 wrap: C->A (0x2000), D->C (0x3000), E->B (0x2200), F->E (0x3300).
+    unit.tick();
+    try testing.expectEqual(@as(u32, 0x2000), unit.read(ch0 + test_compare.off.gtccra, 4));
+    try testing.expectEqual(@as(u32, 0x3000), unit.read(ch0 + buf.off.gtccrc, 4));
+    try testing.expectEqual(@as(u32, 0x2200), unit.read(ch0 + test_compare.off.gtccrb, 4));
+    try testing.expectEqual(@as(u32, 0x3300), unit.read(ch0 + buf.off.gtccre, 4));
+
+    // Cycle 2 wrap: promoted C->A (0x3000), E->B (0x3300).
+    unit.tick();
+    try testing.expectEqual(@as(u32, 0x3000), unit.read(ch0 + test_compare.off.gtccra, 4));
+    try testing.expectEqual(@as(u32, 0x3300), unit.read(ch0 + test_compare.off.gtccrb, 4));
+}
+
+test "GTBER.CCRSWT forces immediate compare buffer transfer and auto-clears" {
+    var unit = gpt.Gpt.init();
+    unit.write(ch0 + test_compare.off.gtccra, 4, 0x0500);
+    unit.write(ch0 + buf.off.gtccrc, 4, 0x1500);
+    unit.write(ch0 + buf.off.gtccrd, 4, 0x2500);
+    unit.write(ch0 + buf.off.gtber, 4, buf.field.ccra_double | buf.field.ccrswt);
+    try testing.expectEqual(@as(u32, 0x1500), unit.read(ch0 + test_compare.off.gtccra, 4));
+    try testing.expectEqual(@as(u32, 0x2500), unit.read(ch0 + buf.off.gtccrc, 4));
+    // CCRSWT reads back 0 while CCRA mode persists.
+    try testing.expectEqual(buf.field.ccra_double, unit.read(ch0 + buf.off.gtber, 4));
 }
 
 test "a compare nobody buffered stays where firmware put it" {
