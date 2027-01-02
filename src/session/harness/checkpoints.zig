@@ -211,6 +211,9 @@ pub fn disarmSession(
 fn feedBoardConsole(context: *anyopaque, bytes: []const u8) anyerror!void {
     const board: *board_api.board.Board = @ptrCast(@alignCast(context));
     board.serial.feedConsole(bytes);
+    if (board.trace.found != null and board.trace.activeDownChannels() > 0) {
+        _ = board.trace.pushDown(0, bytes);
+    }
 }
 
 fn routeConsoleStdin(context: *anyopaque, bytes: []const u8) void {

@@ -79,12 +79,31 @@ fn rtt(j: anytype, board: *Board) !void {
     try j.open("rtt", '{');
     try j.field("control_block", probe.found);
     try j.field("drained", probe.drained);
+    try j.field("down_written", probe.down_written);
+    try j.field("up_channels", probe.activeUpChannels());
+    try j.field("down_channels", probe.activeDownChannels());
     try j.field("lines", probe.line.lines);
     try j.field("last", if (probe.line.lines != 0) probe.line.slice() else null);
     try j.field("pending", if (pending.len != 0) pending else null);
     try j.field("cut_lines", probe.line.wrapped);
     try j.field("refused_off_ram", probe.off_ram);
     try j.field("forgotten", probe.forgotten);
+    try j.open("channels", '[');
+    for (0..probe.channel_drained.len) |idx| {
+        const ch: u32 = @intCast(idx);
+        const rline = probe.channelLine(ch) orelse continue;
+        if (probe.channelDrained(ch) == 0 and rline.quiet()) continue;
+        const ch_pend = rline.pending();
+        try j.open(null, '{');
+        try j.field("index", ch);
+        try j.field("drained", probe.channelDrained(ch));
+        try j.field("lines", rline.lines);
+        try j.field("last", if (rline.lines != 0) rline.slice() else null);
+        try j.field("pending", if (ch_pend.len != 0) ch_pend else null);
+        try j.field("cut_lines", rline.wrapped);
+        try j.close('}');
+    }
+    try j.close(']');
     try j.close('}');
 }
 

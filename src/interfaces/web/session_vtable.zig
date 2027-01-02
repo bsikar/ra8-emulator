@@ -235,6 +235,10 @@ fn vSerialTx(ctx: *anyopaque, channel: u8, data: []const u8) http.SessionError!v
     return session_inspect.serialTx(wsOf(ctx), channel, data) catch |e| return mapErr(e);
 }
 
+fn vRttTx(ctx: *anyopaque, channel: u8, data: []const u8) http.SessionError!void {
+    return session_inspect.rttTx(wsOf(ctx), channel, data) catch |e| return mapErr(e);
+}
+
 const vtable: server.SessionVTable = .{
     .statusJson = vStatusJson,
     .framePng = vFramePng,
@@ -261,6 +265,7 @@ const vtable: server.SessionVTable = .{
     .debugGpioJson = vDebugGpioJson,
     .serialReadJson = vSerialReadJson,
     .serialTx = vSerialTx,
+    .rttTx = vRttTx,
 };
 
 test "ImageSnapshot captures and restores RAM SD blocks and mapErr maps ELF errors" {

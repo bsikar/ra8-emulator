@@ -4,6 +4,7 @@ const std = @import("std");
 
 const Board = @import("ra8_board").board.Board;
 const itm = @import("ra8_chip").periph.itm;
+const rtt = @import("ra8_chip").periph.rtt;
 const sci = @import("ra8_chip").periph.sci;
 const session_json = @import("session_json.zig");
 
@@ -29,16 +30,16 @@ pub const SerialRing = struct {
     ring: [ring_capacity]Entry = @splat(.{}),
     total_bytes: u64 = 0,
     prev_sci_tap: ?sci.Tap = null,
-    rtt_lines_seen: u32 = 0,
-    rtt_wrapped_seen: u32 = 0,
-    rtt_pending_seen: usize = 0,
+    rtt_lines_seen: [rtt.block.limits.max_up]u32 = @splat(0),
+    rtt_wrapped_seen: [rtt.block.limits.max_up]u32 = @splat(0),
+    rtt_pending_seen: [rtt.block.limits.max_up]usize = @splat(0),
     itm_seen_len: usize = 0,
 
     pub fn resetStream(self: *SerialRing) void {
         self.prev_sci_tap = null;
-        self.rtt_lines_seen = 0;
-        self.rtt_wrapped_seen = 0;
-        self.rtt_pending_seen = 0;
+        self.rtt_lines_seen = @splat(0);
+        self.rtt_wrapped_seen = @splat(0);
+        self.rtt_pending_seen = @splat(0);
         self.itm_seen_len = 0;
     }
 
@@ -73,23 +74,27 @@ pub const SerialRing = struct {
     }
 
     fn syncRtt(self: *SerialRing, brd: *const Board) void {
-        const rline = &brd.trace.line;
-        if (rline.lines != self.rtt_lines_seen or rline.wrapped != self.rtt_wrapped_seen) {
-            self.rtt_lines_seen = rline.lines;
-            self.rtt_wrapped_seen = rline.wrapped;
-            self.rtt_pending_seen = 0;
-            const completed = rline.slice();
-            if (completed.len > 0) {
-                self.pushSlice(.rtt, 0, completed);
-                self.pushByte(.rtt, 0, '\n');
+        const count: usize = @max(@as(usize, 1), @min(@as(usize, brd.trace.activeUpChannels()), rtt.block.limits.max_up));
+        for (0..count) |ch| {
+            const rline = brd.trace.channelLine(@intCast(ch)) orelse continue;
+            const ch_u8: u8 = @intCast(ch);
+            if (rline.lines != self.rtt_lines_seen[ch] or rline.wrapped != self.rtt_wrapped_seen[ch]) {
+                self.rtt_lines_seen[ch] = rline.lines;
+                self.rtt_wrapped_seen[ch] = rline.wrapped;
+                self.rtt_pending_seen[ch] = 0;
+                const completed = rline.slice();
+                if (completed.len > 0) {
+                    self.pushSlice(.rtt, ch_u8, completed);
+                    self.pushByte(.rtt, ch_u8, '\n');
+                }
             }
-        }
-        const pend = rline.pending();
-        if (pend.len > self.rtt_pending_seen) {
-            self.pushSlice(.rtt, 0, pend[self.rtt_pending_seen..]);
-            self.rtt_pending_seen = pend.len;
-        } else if (pend.len < self.rtt_pending_seen) {
-            self.rtt_pending_seen = pend.len;
+            const pend = rline.pending();
+            if (pend.len > self.rtt_pending_seen[ch]) {
+                self.pushSlice(.rtt, ch_u8, pend[self.rtt_pending_seen[ch]..]);
+                self.rtt_pending_seen[ch] = pend.len;
+            } else if (pend.len < self.rtt_pending_seen[ch]) {
+                self.rtt_pending_seen[ch] = pend.len;
+            }
         }
     }
 

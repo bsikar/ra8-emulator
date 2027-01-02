@@ -93,6 +93,7 @@ pub const SessionVTable = struct {
         channel: []const u8,
     ) SessionError![]u8 = null,
     serialTx: ?*const fn (ctx: *anyopaque, channel: u8, data: []const u8) SessionError!void = null,
+    rttTx: ?*const fn (ctx: *anyopaque, channel: u8, data: []const u8) SessionError!void = null,
 };
 
 pub const SessionHandle = struct {
@@ -237,6 +238,11 @@ pub const SessionHandle = struct {
 
     pub fn serialTx(self: SessionHandle, channel: u8, data: []const u8) SessionError!void {
         const f = self.vtable.serialTx orelse return error.NotReady;
+        return f(self.ctx, channel, data);
+    }
+
+    pub fn rttTx(self: SessionHandle, channel: u8, data: []const u8) SessionError!void {
+        const f = self.vtable.rttTx orelse return error.NotReady;
         return f(self.ctx, channel, data);
     }
 };

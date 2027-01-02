@@ -245,9 +245,19 @@ pub fn serveSerialTx(ctx: *routes.ConnCtx) void {
     if (parsed.value != .object) return ctx.fail400("expected json object");
     const txt_v = parsed.value.object.get("text") orelse return ctx.fail400("missing text");
     if (txt_v != .string or txt_v.string.len > 4096) return ctx.fail400("invalid text");
-    const ch = parseU32Field(parsed.value.object, "channel") orelse 8;
-    if (ch > 9) return ctx.fail400("invalid sci channel");
-    ctx.server.session.serialTx(@intCast(ch), txt_v.string) catch |err| return ctx.failSession(err);
+    const is_rtt = blk: {
+        const src_v = parsed.value.object.get("source") orelse parsed.value.object.get("target") orelse break :blk false;
+        break :blk src_v == .string and std.mem.eql(u8, src_v.string, "rtt");
+    };
+    if (is_rtt) {
+        const ch = parseU32Field(parsed.value.object, "channel") orelse 0;
+        if (ch >= 16) return ctx.fail400("invalid rtt channel");
+        ctx.server.session.rttTx(@intCast(ch), txt_v.string) catch |err| return ctx.failSession(err);
+    } else {
+        const ch = parseU32Field(parsed.value.object, "channel") orelse 8;
+        if (ch > 9) return ctx.fail400("invalid sci channel");
+        ctx.server.session.serialTx(@intCast(ch), txt_v.string) catch |err| return ctx.failSession(err);
+    }
     http_io.sendJson(ctx.io(), ctx.stream, 200, "OK", "", "{\"ok\":true}");
 }
 
